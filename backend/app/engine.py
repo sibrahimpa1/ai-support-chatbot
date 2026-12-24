@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
+import threading
 import time
 from dataclasses import dataclass
 from functools import lru_cache
@@ -66,6 +68,12 @@ def decide_escalation(
     return EscalationDecision(False)
 
 
+def order_status_only(order: dict[str, Any]) -> dict[str, Any]:
+    """All that an order number alone reveals. Order numbers are easy to guess, so items,
+    tracking, address and price never reach the model until the customer proves who they are."""
+    return {"status": order["status"], "eta": order.get("eta")}
+
+
 @lru_cache(maxsize=8)
 def build_nlp(kb_dir: Path, train_file: Path, action_file: Path, nlu_mode: str, features: str,
               retrieval_mode: str, embedding_model: str, cache_dir: Path,
@@ -116,6 +124,9 @@ class SupportEngine:
             json.loads(settings.orders_file.read_text()) if settings.orders_file.exists() else {}
         )
 
+        # Messages of one conversation are answered one at a time, in order.
+        self._turns = [threading.Lock() for _ in range(64)]
+
     # Public API -------------------------------------------------------------
 
     def handle_message(
@@ -124,14 +135,27 @@ class SupportEngine:
         conversation_id: str | None = None,
         customer_name: str = "Guest",
         customer_email: str | None = None,
+        client_id: str | None = None,
     ) -> dict[str, Any]:
+        token = None
         conv = self.store.get_conversation(conversation_id) if conversation_id else None
         if conv is None:
-            conv = self.store.create_conversation(customer_name, customer_email)
-        conv_id = conv["id"]
+            token = secrets.token_urlsafe(24)
+            conv = self.store.create_conversation(customer_name, customer_email, token=token)
+        with self._turns[hash(conv["id"]) % len(self._turns)]:
+            response = self._turn(conv["id"], text, client_id)
+        return response | {"token": token}
 
-        history = self.store.get_messages(conv_id)
-        user_msg = self.store.add_message(conv_id, "user", text)
+    def _turn(self, conv_id: str, text: str, client_id: str | None) -> dict[str, Any]:
+        if client_id and (seen := self.store.message_by_client_id(conv_id, client_id)):
+            return self._replay(conv_id, seen)
+
+        with self.store.tx():
+            conv = self.store.get_conversation(conv_id)
+            history = self.store.get_messages(conv_id)
+            user_msg = self.store.add_message(conv_id, "user", text, client_id=client_id)
+            if conv["status"] in ("closed", "resolved"):
+                self.store.update_conversation(conv_id, status="bot_active")
 
         # Once a human owns the conversation the bot stays quiet.
         if conv["status"] == "escalated":
@@ -140,7 +164,8 @@ class SupportEngine:
         started = time.perf_counter()
         nlu = analyze(text, self.classifier, self.action_detector)
         context = self._retrieve(text, history, INTENT_SOURCES.get(nlu.intent, ()))
-        orders = {oid: self.orders[oid] for oid in nlu.order_ids if oid in self.orders}
+        orders = {oid: order_status_only(self.orders[oid])
+                  for oid in nlu.order_ids if oid in self.orders}
         request = GenerationRequest(
             company=self.settings.company_name,
             message=text,
@@ -166,32 +191,36 @@ class SupportEngine:
         )
         decision = decide_escalation(nlu, result, self.settings.escalation_threshold, previous_low)
 
-        ticket = None
-        answer = result.answer
-        if decision.escalate:
-            if result.intent in SENSITIVE and decision.priority == "normal":
-                decision.priority = "high"
-            ticket = self._escalate(conv_id, history, text, result, decision)
-            answer = self._handoff_message(answer, result, decision, ticket["id"], provider_name)
-
         elapsed_ms = int((time.perf_counter() - started) * 1000)
-        bot_msg = self.store.add_message(
-            conv_id,
-            "assistant",
-            answer,
-            intent=result.intent,
-            confidence=result.confidence,
-            response_ms=elapsed_ms,
-            sources=result.sources,
-        )
-        fields: dict[str, Any] = {"intent": conv["intent"] or result.intent}
-        if conv["intent"] in (None, "greeting", "thanks", "other"):
-            fields["intent"] = result.intent
-        if decision.escalate:
-            fields["status"] = "escalated"
-        elif result.intent == "thanks" and len(history) > 1:
-            fields["status"] = "resolved"
-        self.store.update_conversation(conv_id, **fields)
+        with self.store.tx():
+            # The model can take seconds. If a person took over meanwhile, drop the bot's answer.
+            conv = self.store.get_conversation(conv_id)
+            if conv["status"] == "escalated":
+                return self._response(conv_id, None, user_msg, escalated=True, provider="human")
+            ticket = None
+            answer = result.answer
+            if decision.escalate:
+                if result.intent in SENSITIVE and decision.priority == "normal":
+                    decision.priority = "high"
+                ticket = self._escalate(conv_id, history, text, result, decision)
+                answer = self._handoff_message(answer, result, decision, ticket["id"], provider_name)
+            bot_msg = self.store.add_message(
+                conv_id,
+                "assistant",
+                answer,
+                intent=result.intent,
+                confidence=result.confidence,
+                response_ms=elapsed_ms,
+                sources=result.sources,
+            )
+            fields: dict[str, Any] = {"intent": conv["intent"] or result.intent}
+            if conv["intent"] in (None, "greeting", "thanks", "other"):
+                fields["intent"] = result.intent
+            if decision.escalate:
+                fields["status"] = "escalated"
+            elif result.intent == "thanks" and len(history) > 1:
+                fields["status"] = "resolved"
+            self.store.update_conversation(conv_id, **fields)
 
         return self._response(
             conv_id,
@@ -205,7 +234,20 @@ class SupportEngine:
             context=context,
         )
 
+    def _replay(self, conv_id: str, user_msg: dict[str, Any]) -> dict[str, Any]:
+        """The customer's browser retried a message that already arrived."""
+        later = self.store.get_messages(conv_id, user_msg["id"])
+        reply = next((m for m in later if m["role"] in ("assistant", "user")), None)
+        reply = reply if reply and reply["role"] == "assistant" else None
+        ticket = self.store.open_ticket_for(conv_id)
+        return self._response(conv_id, reply, user_msg, escalated=ticket is not None,
+                              provider="replay", ticket=ticket)
+
     def escalate_manually(self, conv_id: str, reason: str = "Customer requested a human agent"):
+        with self.store.tx():
+            return self._escalate_manually(conv_id, reason)
+
+    def _escalate_manually(self, conv_id: str, reason: str):
         conv = self.store.get_conversation(conv_id)
         if conv is None:
             return None
@@ -222,6 +264,16 @@ class SupportEngine:
         )
         self.store.update_conversation(conv_id, status="escalated")
         return ticket
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "company": self.settings.company_name,
+            "provider": self.provider.name,
+            "model": getattr(self.provider, "model", None),
+            "knowledge_base_chunks": len(self.retriever.chunks),
+            "nlu": "trained classifier" if self.classifier else "rules",
+            "retrieval": "embeddings" if isinstance(self.retriever, HybridRetriever) else "bm25",
+        }
 
     # Internals --------------------------------------------------------------
 

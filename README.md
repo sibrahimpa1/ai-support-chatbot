@@ -75,7 +75,6 @@ Median pipeline latency is 12 ms per message on CPU, without the LLM call. The f
 - Refusal handling and Anthropic's server-side model fallback are enabled.
 - **Embeddable anywhere** with one `<script>` tag. The widget runs in an iframe, so it never conflicts with the host site's CSS.
 - The widget is responsive, keeps the conversation across page reloads, and supports keyboard use and screen-reader labels.
-- 37 backend tests, plus the NLP quality gate in CI on GitHub Actions.
 
 ## Screenshots
 
@@ -205,6 +204,17 @@ make tune   # grid-search thresholds and weights on the dev set
 
 The first run downloads the 65 MB embedding model once into `backend/.cache/models`. The Docker image already contains it, so containers start fully offline.
 
+## Security
+
+- Staff endpoints need a session (HttpOnly, SameSite=Strict cookie, scrypt password hashes, sign-in throttling). Writes check the request's origin.
+- A chat can only be read or continued with the secret token its browser received when it started.
+- An order number alone reveals the order's status, never items, tracking, address or price.
+- Customer text is escaped before it reaches the model, and only sources the model was given count as citations.
+- Rate limits per client and per chat, request size limit, strict CSP. Only the widget can be framed, and only by the sites in `WIDGET_ORIGINS`.
+- The container runs without root on a read-only filesystem.
+
+Demo mode (`DEMO_MODE=true`, set by `make dev` and `docker-compose.yml`) adds sample staff with one-click sign-in. For a real deployment set `DEMO_MODE=false`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `SECURE_COOKIES=true`.
+
 ## API
 
 | Method | Endpoint | Purpose |
@@ -262,7 +272,6 @@ frontend/
 - [ ] LLM-written ticket summaries and suggested replies for agents
 - [ ] Helpdesk integrations: Zendesk, Freshdesk, Intercom, Slack alerts for urgent tickets
 - [ ] Multi-language support (auto-detect and answer in the customer's language)
-- [ ] Agent accounts, authentication and role-based access
 - [ ] Postgres and WebSockets for multi-instance deployments
 
 ## Note

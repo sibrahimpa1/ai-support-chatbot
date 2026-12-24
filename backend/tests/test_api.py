@@ -1,12 +1,11 @@
 from app.engine import decide_escalation
 from app.intents import analyze
 from app.providers import GenerationResult
+from tests.conftest import Customer
 
 
-def chat(client, message, conversation_id=None):
-    res = client.post("/api/chat", json={"message": message, "conversation_id": conversation_id})
-    assert res.status_code == 200
-    return res.json()
+def chat(client, message):
+    return Customer(client).say(message)
 
 
 def test_health_reports_mock_provider(client):
@@ -28,16 +27,16 @@ def test_order_lookup(client):
     assert not body["escalated"]
 
 
-def test_request_for_human_creates_ticket(client):
-    first = chat(client, "Hi")
-    body = chat(client, "I want to talk to a real person", first["conversation_id"])
+def test_request_for_human_creates_ticket(client, visitor):
+    visitor.say("Hi")
+    body = visitor.say("I want to talk to a real person")
     assert body["escalated"]
     ticket = body["ticket"]
     assert ticket["reason"] == "Customer requested a human agent"
     assert client.get("/api/tickets").json()[0]["id"] == ticket["id"]
 
     # The bot stays silent while a human owns the conversation.
-    follow_up = chat(client, "hello?", first["conversation_id"])
+    follow_up = visitor.say("hello?")
     assert follow_up["reply"] is None
 
 
@@ -47,12 +46,12 @@ def test_off_topic_question_escalates_on_low_confidence(client):
     assert "Low confidence" in body["ticket"]["reason"] or "No matching" in body["ticket"]["reason"]
 
 
-def test_agent_reply_and_resolution_flow(client):
-    conv_id = chat(client, "I need a human")["conversation_id"]
+def test_agent_reply_and_resolution_flow(client, visitor):
+    conv_id = visitor.say("I need a human")["conversation_id"]
     ticket_id = client.get("/api/tickets").json()[0]["id"]
 
-    client.post(f"/api/tickets/{ticket_id}/reply", json={"content": "Hi, Maya here!", "agent": "Maya"})
-    messages = client.get(f"/api/conversations/{conv_id}/messages").json()["messages"]
+    client.post(f"/api/tickets/{ticket_id}/reply", json={"content": "Hi, Maya here!"})
+    messages = visitor.get("messages").json()["messages"]
     assert messages[-1]["role"] == "agent"
 
     resolved = client.patch(f"/api/tickets/{ticket_id}", json={"status": "resolved"}).json()
@@ -61,9 +60,9 @@ def test_agent_reply_and_resolution_flow(client):
     assert client.get(f"/api/conversations/{conv_id}").json()["status"] == "closed"
 
 
-def test_metrics(client):
-    conv_id = chat(client, "What are your store hours?")["conversation_id"]
-    client.post(f"/api/conversations/{conv_id}/feedback", json={"helpful": True})
+def test_metrics(client, visitor):
+    visitor.say("What are your store hours?")
+    visitor.post("feedback", {"helpful": True})
     chat(client, "agent please")
 
     m = client.get("/api/metrics").json()

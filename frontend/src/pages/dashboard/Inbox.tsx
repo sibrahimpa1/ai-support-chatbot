@@ -6,7 +6,6 @@ import { PriorityBadge, TicketStatusBadge } from "../../components/Badges";
 import Transcript from "../../components/Transcript";
 import { usePolling } from "../../hooks";
 
-const AGENT = "Maya (Tier 1)";
 const FILTERS = [
   { key: "active", label: "Active" },
   { key: "resolved", label: "Resolved" },
@@ -100,7 +99,7 @@ function TicketDetail({ ticket, onChange, onResolved }: { ticket: Ticket; onChan
 
   async function send() {
     if (!draft.trim()) return;
-    await api.reply(ticket.id, draft.trim(), AGENT);
+    await api.reply(ticket.id, draft.trim());
     setDraft("");
     refresh();
     onChange();
@@ -158,7 +157,7 @@ function TicketDetail({ ticket, onChange, onResolved }: { ticket: Ticket; onChan
           <input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder={`Reply to ${ticket.customer_name} as ${AGENT}...`}
+            placeholder={`Reply to ${ticket.customer_name}...`}
             className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
           />
           <button

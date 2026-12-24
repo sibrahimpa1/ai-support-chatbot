@@ -2,6 +2,7 @@ import { BookOpen, FlaskConical, Inbox, LayoutDashboard, MessagesSquare, Mountai
 import { Link, NavLink, Outlet } from "react-router-dom";
 import { api } from "../../api";
 import { usePolling } from "../../hooks";
+import { SessionGate } from "../../session";
 
 const NAV = [
   { to: "/dashboard", label: "Overview", icon: LayoutDashboard, end: true },
@@ -12,6 +13,14 @@ const NAV = [
 ];
 
 export default function DashboardLayout() {
+  return (
+    <SessionGate>
+      <Workspace />
+    </SessionGate>
+  );
+}
+
+function Workspace() {
   const { data: health } = usePolling(api.health, 30000);
   const { data: tickets } = usePolling(api.tickets, 5000);
   const open = tickets?.filter((t) => t.status === "open").length ?? 0;

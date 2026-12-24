@@ -46,7 +46,18 @@ class Settings(BaseSettings):
     retrieval_top_k: int = 4
     seed_demo_data: bool = True
 
+    # Demo mode adds sample staff, one-click sign-in and on-screen one-time codes.
+    # Off by default: `make dev` and docker-compose.yml switch it on for a local run.
+    demo_mode: bool = False
+    # The first lead account when demo mode is off.
+    admin_email: str | None = None
+    admin_password: str | None = None
+
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # Sites that may show the widget in a frame, as a CSP source list.
+    widget_origins: str = "'self'"
+    secure_cookies: bool = False
+    max_body_bytes: int = 64 * 1024
 
 
 @lru_cache

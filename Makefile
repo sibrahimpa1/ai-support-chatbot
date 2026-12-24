@@ -1,17 +1,20 @@
 .PHONY: install dev api web test eval tune build docker
 
+# Sample data, one-click staff sign-in and on-screen codes for local runs.
+DEMO_MODE ?= true
+
 install:  ## Install backend and frontend dependencies
 	cd backend && uv sync
-	cd frontend && npm install
+	cd frontend && npm ci
 
 dev:  ## Run API (:8000) and web app (:5173) together
 	@trap 'kill 0' INT TERM; \
-	(cd backend && uv run uvicorn app.main:app --reload --port 8000) & \
+	(cd backend && DEMO_MODE=$(DEMO_MODE) uv run uvicorn app.main:app --reload --port 8000) & \
 	(cd frontend && npm run dev) & \
 	wait
 
 api:
-	cd backend && uv run uvicorn app.main:app --reload --port 8000
+	cd backend && DEMO_MODE=$(DEMO_MODE) uv run uvicorn app.main:app --reload --port 8000
 
 web:
 	cd frontend && npm run dev

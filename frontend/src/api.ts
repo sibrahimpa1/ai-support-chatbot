@@ -53,6 +53,7 @@ export interface ChatResponse {
   reply: Message | null;
   escalated: boolean;
   ticket: Ticket | null;
+  token: string | null;
   provider: string;
   debug: {
     nlu_intent: string;
@@ -122,37 +123,64 @@ export interface KbArticle {
 // Same-origin by default (Vite proxy in dev, FastAPI serves the build in prod).
 const BASE = import.meta.env.VITE_API_URL ?? "";
 
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export interface Session {
+  staff: { id: number; name: string; role: string } | null;
+  demo: boolean;
+  demo_staff: { id: number; name: string; role: string }[];
+}
+
+/** The widget's proof that a conversation belongs to this browser. */
+export interface Chat {
+  id: string;
+  token: string;
+}
+const asCustomer = (c: Chat) => ({ "X-Conversation-Token": c.token });
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => null))?.detail ?? res.statusText);
   return res.json() as Promise<T>;
 }
 
-const post = <T>(path: string, body?: unknown) =>
-  request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined });
+const post = <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
+  request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined, headers });
 
 export const api = {
   health: () => request<Health>("/api/health"),
-  chat: (message: string, conversation_id?: string | null, customer_name?: string) =>
-    post<ChatResponse>("/api/chat", { message, conversation_id, customer_name }),
-  messages: (id: string, after = 0) =>
-    request<{ status: Conversation["status"]; messages: Message[] }>(
-      `/api/conversations/${id}/messages?after=${after}`,
+  session: () => request<Session>("/api/auth/me"),
+  signIn: (email: string, password: string) => post<Session["staff"]>("/api/auth/sign-in", { email, password }),
+  signOut: () => post<{ ok: boolean }>("/api/auth/sign-out"),
+  demoSignIn: (staff_id: number) => post<Session["staff"]>("/api/auth/demo", { staff_id }),
+  chat: (message: string, chat: Chat | null, client_id: string) =>
+    post<ChatResponse>(
+      "/api/chat",
+      { message, conversation_id: chat?.id, customer_name: "Website visitor", client_id },
+      chat ? asCustomer(chat) : undefined,
     ),
-  escalate: (id: string) => post<Ticket>(`/api/conversations/${id}/escalate`),
-  feedback: (id: string, helpful: boolean) =>
-    post<Conversation>(`/api/conversations/${id}/feedback`, { helpful }),
+  messages: (c: Chat, after = 0) =>
+    request<{ status: Conversation["status"]; messages: Message[] }>(
+      `/api/conversations/${c.id}/messages?after=${after}`,
+      { headers: asCustomer(c) },
+    ),
+  escalate: (c: Chat) => post<Ticket>(`/api/conversations/${c.id}/escalate`, undefined, asCustomer(c)),
+  feedback: (c: Chat, helpful: boolean) =>
+    post<{ ok: boolean }>(`/api/conversations/${c.id}/feedback`, { helpful }, asCustomer(c)),
   conversations: (status?: string) =>
     request<Conversation[]>(`/api/conversations?limit=200${status ? `&status=${status}` : ""}`),
   conversation: (id: string) => request<ConversationDetail>(`/api/conversations/${id}`),
   tickets: () => request<Ticket[]>("/api/tickets"),
   updateTicket: (id: number, body: Partial<Pick<Ticket, "status" | "priority" | "assignee">>) =>
     request<Ticket>(`/api/tickets/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  reply: (id: number, content: string, agent: string) =>
-    post<Message>(`/api/tickets/${id}/reply`, { content, agent }),
+  reply: (id: number, content: string) => post<Message>(`/api/tickets/${id}/reply`, { content }),
   metrics: (days = 14) => request<Metrics>(`/api/metrics?days=${days}`),
   modelQuality: () => request<ModelQuality>("/api/model-quality"),
   knowledgeBase: (q?: string) =>

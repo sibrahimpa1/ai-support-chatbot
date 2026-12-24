@@ -9,6 +9,7 @@ from __future__ import annotations
 import random
 from datetime import timedelta
 
+from app.auth import Accounts
 from app.store import Store, iso, utcnow
 
 NAMES = [
@@ -54,13 +55,29 @@ SCENARIOS = [
 ]
 # Relative frequency of each scenario (automated ones dominate, like a real queue).
 WEIGHTS = [10, 7, 4, 9, 6, 4, 5, 4, 3, 3, 3, 2, 3, 2, 2, 2]
-AGENTS = ["Maya (Tier 1)", "Luis (Billing)", "Priya (Tier 2)"]
+AGENTS = ["Maya Lindqvist", "Luis Ortega", "Priya Raman"]
+
+# (name, role, skills, capacity)
+STAFF = [
+    ("Maya Lindqvist", "lead", ("returns_refunds", "complaint", "human_handoff", "order_change"), 6),
+    ("Luis Ortega", "agent", ("billing", "account", "returns_refunds"), 5),
+    ("Priya Raman", "agent", ("product_info", "shipping", "order_status", "store_info"), 5),
+    ("Tomas Hale", "agent", ("order_status", "order_change", "shipping", "human_handoff"), 4),
+]
+
+
+def seed_staff(accounts: Accounts) -> None:
+    """Demo accounts have no password: they only open through the demo sign-in."""
+    if not accounts.all():
+        for name, role, skills, capacity in STAFF:
+            accounts.create(name, f"{name.split()[0].lower()}@fernway.example", role,
+                            skills=skills, capacity=capacity)
 
 
 def seed_demo_data(store: Store, conversations: int = 420, days: int = 30, seed: int = 7) -> int:
     if store.count_conversations() > 0:
         return 0
-    with store.batch():
+    with store.tx():
         return _seed(store, conversations, days, seed)
 
 

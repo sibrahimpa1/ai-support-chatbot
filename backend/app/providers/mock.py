@@ -24,11 +24,11 @@ def _sentences(text: str) -> list[str]:
 
 
 def format_order(order_id: str, order: dict) -> str:
-    items = ", ".join(order["items"])
+    items = f" ({', '.join(order['items'])})" if order.get("items") else ""
     status = order["status"]
     if status == "Cancelled":
-        return f"Order {order_id} ({items}) was cancelled, and no payment was taken."
-    line = f"Order {order_id} ({items}) is currently **{status}**"
+        return f"Order {order_id}{items} was cancelled."
+    line = f"Order {order_id}{items} is currently **{status}**"
     if order.get("eta"):
         line += f", estimated delivery: {order['eta']}"
     line += "."

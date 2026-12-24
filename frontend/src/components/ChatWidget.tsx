@@ -9,9 +9,9 @@ import {
   X,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { api, type Message } from "../api";
+import { api, type Chat, type Message } from "../api";
 
-const STORAGE_KEY = "fernway-chat-conversation";
+const STORAGE_KEY = "fernway-chat";
 const QUICK_REPLIES = [
   "Where is my order FW-10234?",
   "How do I return an item?",
@@ -36,17 +36,21 @@ const WELCOME: ChatMessage = {
   created_at: new Date().toISOString(),
 };
 
-function readStoredId(): string | null {
+/** crypto.randomUUID only exists on https and localhost; this works everywhere. */
+const uid = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, "0")).join("");
+
+function readStored(): Chat | null {
   try {
-    return localStorage.getItem(STORAGE_KEY);
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+    return saved?.id && saved?.token ? saved : null;
   } catch {
     return null;
   }
 }
 
-function storeId(id: string | null) {
+function store(chat: Chat | null) {
   try {
-    if (id) localStorage.setItem(STORAGE_KEY, id);
+    if (chat) localStorage.setItem(STORAGE_KEY, JSON.stringify(chat));
     else localStorage.removeItem(STORAGE_KEY);
   } catch {
     /* storage unavailable (private mode, iframe sandbox) */
@@ -83,7 +87,7 @@ interface ChatWidgetProps {
 
 export default function ChatWidget({ mode = "floating", defaultOpen = false }: ChatWidgetProps) {
   const [open, setOpen] = useState(defaultOpen || mode === "embedded");
-  const [conversationId, setConversationId] = useState<string | null>(readStoredId);
+  const [chat, setChat] = useState<Chat | null>(readStored);
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
@@ -106,26 +110,26 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: C
 
   // Restore an existing conversation after a page reload.
   useEffect(() => {
-    if (!conversationId) return;
+    if (!chat) return;
     api
-      .messages(conversationId)
+      .messages(chat)
       .then(({ status, messages: history }) => {
         if (history.length) setMessages([WELCOME, ...history]);
         setEscalated(status === "escalated");
       })
       .catch(() => {
-        storeId(null);
-        setConversationId(null);
+        store(null);
+        setChat(null);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // While a human agent owns the chat, poll for their replies.
   useEffect(() => {
-    if (!conversationId || !escalated) return;
+    if (!chat || !escalated) return;
     const timer = setInterval(async () => {
       try {
-        const { status, messages: fresh } = await api.messages(conversationId, lastId);
+        const { status, messages: fresh } = await api.messages(chat, lastId);
         merge(fresh);
         if (status === "closed") setEscalated(false);
       } catch {
@@ -133,7 +137,7 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: C
       }
     }, 3000);
     return () => clearInterval(timer);
-  }, [conversationId, escalated, lastId, merge]);
+  }, [chat, escalated, lastId, merge]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
@@ -152,10 +156,11 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: C
     setMessages((prev) => [...prev, optimistic]);
     setTyping(!escalated);
     try {
-      const res = await api.chat(content, conversationId, "Website visitor");
-      if (res.conversation_id !== conversationId) {
-        setConversationId(res.conversation_id);
-        storeId(res.conversation_id);
+      const res = await api.chat(content, chat, uid());
+      if (res.token) {
+        const opened = { id: res.conversation_id, token: res.token };
+        setChat(opened);
+        store(opened);
       }
       setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
       const titles = res.debug?.retrieved
@@ -174,23 +179,23 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: C
   }
 
   async function requestHuman() {
-    if (!conversationId) return send("I want to talk to a person");
-    const ticket = await api.escalate(conversationId);
+    if (!chat) return send("I want to talk to a person");
+    const ticket = await api.escalate(chat);
     setTicketId(ticket.id);
     setEscalated(true);
-    const { messages: fresh } = await api.messages(conversationId, lastId);
+    const { messages: fresh } = await api.messages(chat, lastId);
     merge(fresh);
   }
 
   async function rate(helpful: boolean) {
-    if (!conversationId) return;
+    if (!chat) return;
     setFeedback(helpful ? "up" : "down");
-    await api.feedback(conversationId, helpful);
+    await api.feedback(chat, helpful);
   }
 
   function reset() {
-    storeId(null);
-    setConversationId(null);
+    store(null);
+    setChat(null);
     setMessages([WELCOME]);
     setEscalated(false);
     setTicketId(null);
