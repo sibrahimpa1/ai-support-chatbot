@@ -1,60 +1,56 @@
 @import "tailwindcss";
-@import "@fontsource-variable/hanken-grotesk";
-@import "@fontsource-variable/bitter";
+@import "@fontsource-variable/dm-sans";
 
 @theme {
-  --font-sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-sign: "Bitter Variable", Georgia, serif;
+  --font-sans: "DM Sans Variable", ui-sans-serif, system-ui, sans-serif;
 
-  /* One type scale. Nothing on screen is smaller than 12px. */
-  --text-xs: 0.75rem;
-  --text-xs--line-height: 1rem;
-  --text-sm: 0.8125rem;
-  --text-sm--line-height: 1.25rem;
-  --text-base: 0.9375rem;
-  --text-base--line-height: 1.5rem;
-  --text-lg: 1.125rem;
-  --text-lg--line-height: 1.5rem;
-  --text-xl: 1.375rem;
-  --text-xl--line-height: 1.75rem;
+  --text-3xl: 1.75rem;
+  --text-3xl--line-height: 1.2;
 
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
+  --color-ink: #101a14;
+  --color-muted: #55645a;
+  --color-line: #e2eae3;
+  --color-line-strong: #c9d6cc;
+  --color-canvas: #f3f8f3;
+  --color-well: #f5f9f5;
 
-  --color-ink: #22261f;
-  --color-muted: #5d5a4d;
-  --color-line: #ddd5c3;
-  --color-ground: #f3eee2;
-  --color-tint: #e6dfcd;
-  --color-pine: #1d5c3d;
-  --color-pine-dark: #14442d;
-  --color-forest: #1b3526;
-
-  --color-fern: #e7efdf;
-  --color-clay: #b4632d;
+  /* The accent runs from a deep green that carries white text to a fresh one for shapes and charts. */
+  --color-accent: #15803d;
+  --color-accent-deep: #0f6a31;
+  --color-accent-fresh: #4ade80;
+  --color-accent-ink: #146c35;
+  --color-soft: #e5f6ea;
 
   /* Status only. */
-  --color-late: #b3261e;
-  --color-late-bg: #fbeae8;
-  --color-soon: #855100;
-  --color-soon-bg: #fbf1dc;
-  --color-good: #1d6b42;
+  --color-good: #0b6e47;
+  --color-good-soft: #e0f6ea;
+  --color-bad: #be123c;
+  --color-bad-soft: #fdecef;
+  --color-warn: #8a4b05;
+  --color-warn-soft: #fdf1da;
+
+  --shadow-card: 0 1px 2px rgb(16 40 24 / 0.04), 0 14px 32px -18px rgb(16 40 24 / 0.16);
+  --shadow-float: 0 2px 6px rgb(16 40 24 / 0.06), 0 28px 60px -20px rgb(16 40 24 / 0.32);
+  --shadow-accent: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 10px 20px -12px var(--color-accent);
 }
 
 html, body, #root { height: 100%; }
 
 body {
-  background: var(--color-ground);
   color: var(--color-ink);
   font-size: var(--text-sm);
-  line-height: var(--text-sm--line-height);
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(1100px 520px at 10% -10%, rgb(74 222 128 / 0.2), transparent 62%),
+    radial-gradient(900px 480px at 100% 0, rgb(190 230 120 / 0.2), transparent 58%),
+    var(--color-canvas);
+  background-attachment: fixed;
 }
 
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--color-pine);
-  outline-offset: 1px;
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 /* Text boxes inside a bordered group: the group shows the focus. */
@@ -62,57 +58,71 @@ body {
 
 @layer base {
   button, select, [role="button"], summary { cursor: pointer; }
-  button:disabled { cursor: default; }
-  h1, h2 { font-family: var(--font-sign); }
+  button:disabled { cursor: not-allowed; }
+  h1, h2, h3 { font-weight: 600; letter-spacing: -0.02em; }
+  h1 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.03em; text-wrap: balance; }
+  h2 { font-size: 1rem; }
   table { font-variant-numeric: tabular-nums; }
+  input[type="checkbox"], input[type="radio"] { width: 18px; height: 18px; flex: none; accent-color: var(--color-accent); }
+  @media (width >= 40rem) { h1 { font-size: 1.75rem; } }
 }
 
 @layer components {
+  .card { @apply relative min-w-0 rounded-[20px] border border-line bg-white shadow-card; }
+  .well { @apply rounded-2xl border border-line bg-well; }
+  .brand { background: linear-gradient(135deg, var(--color-accent-deep), var(--color-accent)); }
+  .fresh { background: linear-gradient(135deg, var(--color-accent), var(--color-accent-fresh)); }
+  .hero {
+    @apply relative min-w-0 overflow-hidden rounded-[20px] text-white;
+    background:
+      radial-gradient(45% 75% at 108% 118%, rgb(74 222 128 / 0.32), transparent 66%),
+      radial-gradient(90% 80% at 0 0, rgb(255 255 255 / 0.07), transparent 55%),
+      linear-gradient(145deg, #0c5a2a, var(--color-accent));
+    box-shadow: 0 28px 50px -30px var(--color-accent);
+  }
+
   .btn {
-    @apply inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-line bg-white px-3 text-sm font-medium whitespace-nowrap hover:bg-ground disabled:opacity-50;
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-line-strong bg-white px-4 text-sm font-medium whitespace-nowrap transition hover:bg-well active:translate-y-px disabled:opacity-50;
   }
   .btn-primary {
-    @apply border-pine bg-pine text-white hover:border-pine-dark hover:bg-pine-dark;
+    @apply border-transparent text-white shadow-accent;
+    background: linear-gradient(135deg, var(--color-accent-deep), var(--color-accent));
+    &:hover { filter: brightness(1.08); }
+    &:disabled { box-shadow: none; }
   }
-  .btn-quiet {
-    @apply border-transparent bg-transparent text-muted hover:bg-tint hover:text-ink;
-  }
-  .btn-icon {
-    @apply w-8 px-0;
-  }
-  .field {
-    @apply h-8 rounded-md border border-[#b5ac97] bg-white px-2.5 text-sm placeholder:text-muted;
-  }
-  textarea.field {
-    @apply h-auto py-2;
-  }
-  .link {
-    @apply font-medium text-pine underline underline-offset-2 hover:text-pine-dark;
-  }
-  .panel {
-    position: relative; /* keeps visually hidden labels inside the scroll area */
-    @apply rounded-lg bg-white;
-  }
-  .th {
-    @apply border-b border-line px-3 py-2 text-left text-xs font-medium text-muted;
-  }
-  .td {
-    white-space: nowrap;
-    @apply border-b border-line px-3 py-2.5 align-top;
-  }
+  .btn-white { @apply border-transparent bg-white text-accent-ink hover:bg-soft; }
+  .btn-clear { @apply border-white/40 bg-white/10 text-white hover:bg-white/20; }
+  .btn-quiet { @apply border-transparent bg-transparent text-muted hover:bg-ink/5 hover:text-ink; }
+  .btn-sm { @apply min-h-9 rounded-[10px] px-3 text-[13px]; }
+  .btn-icon { @apply w-10 px-0; &.btn-sm { @apply w-9; } }
+
+  .field { @apply min-h-10 rounded-xl border border-line-strong bg-white px-3 text-sm placeholder:text-muted disabled:bg-well; }
+  textarea.field { @apply py-2.5; }
+  .label { @apply block text-sm font-medium; > .field { @apply mt-1.5 block w-full font-normal; } }
+  .link { @apply font-medium text-accent-ink underline decoration-accent/30 underline-offset-3 hover:decoration-accent; }
+
+  .badge { @apply inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-ink/6 px-2.5 text-xs font-medium whitespace-nowrap text-muted; }
+  .badge-good { @apply bg-good-soft text-good; }
+  .badge-bad { @apply bg-bad-soft text-bad; }
+  .badge-warn { @apply bg-warn-soft text-warn; }
+  .badge-accent { @apply bg-soft text-accent-ink; }
+  .badge-white { @apply bg-white/14 text-white; }
+
+  .rows { @apply divide-y divide-line; }
+  .th { @apply border-b border-line px-4 py-3 text-left text-xs font-medium whitespace-nowrap text-muted first:pl-6 last:pr-6; }
+  .td { @apply border-b border-line px-4 py-4 align-middle whitespace-nowrap first:pl-6 last:pr-6; }
+  tbody tr { @apply transition-colors hover:bg-well; }
   tr:last-child > .td { @apply border-b-0; }
-  kbd {
-    @apply rounded-sm border border-line bg-ground px-1.5 py-0.5 font-sans text-xs text-ink;
-  }
+  kbd { @apply rounded-md border border-line-strong bg-white px-1.5 py-0.5 font-sans text-xs text-ink; }
 }
 
-dialog::backdrop { background: rgb(34 38 31 / 0.4); }
+dialog::backdrop { background: rgb(9 30 17 / 0.42); backdrop-filter: blur(3px); }
 
-@keyframes blink { 50% { opacity: 0.25; } }
+@keyframes blink { 50% { opacity: 0.25; translate: 0 -2px; } }
 .typing-dot { animation: blink 1.2s infinite ease-in-out; }
 
-@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
-.rise { animation: rise 0.16s ease-out; }
+@keyframes rise { from { opacity: 0; translate: 0 8px; } }
+.rise { animation: rise 0.18s ease-out; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

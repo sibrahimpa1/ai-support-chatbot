@@ -10,11 +10,11 @@ const TITLE = { refund: "Refund", change_address: "Change address", cancel_order
 /** Every policy rule with its result: met, needs a person, or not possible. */
 export function Rules({ rules }: { rules: Rule[] }) {
   return (
-    <ul className="mt-3 space-y-1.5">
+    <ul className="space-y-2">
       {rules.map((r) => (
         <li key={r.label} className="flex gap-2">
-          <span className={`mt-0.5 ${r.ok ? "text-good" : r.blocks ? "text-late" : "text-soon"}`}>
-            {r.ok ? <Check size={14} aria-label="Met" /> : r.blocks ? <X size={14} aria-label="Not possible" /> : <Minus size={14} aria-label="Needs approval" />}
+          <span className={`mt-px grid h-5 w-5 shrink-0 place-items-center rounded-full ${r.ok ? "bg-good-soft text-good" : r.blocks ? "bg-bad-soft text-bad" : "bg-warn-soft text-warn"}`}>
+            {r.ok ? <Check size={12} strokeWidth={3} aria-label="Met" /> : r.blocks ? <X size={12} strokeWidth={3} aria-label="Not possible" /> : <Minus size={12} strokeWidth={3} aria-label="Needs approval" />}
           </span>
           <span>
             {r.label} {(!r.ok || /\d/.test(r.detail)) && r.detail !== r.label && <span className="text-muted">{r.detail}</span>}
@@ -94,20 +94,19 @@ export function ActionDialog({ ticketId, order, kind, onClose, onDone }: {
       >
         {kind === "refund" && (
           <>
-            <label className="block font-medium">
+            <label className="label">
               Reason
-              <select className="field mt-1 block w-full" value={reason} onChange={(e) => setReason(e.target.value as RefundReason)}>
+              <select className="field" value={reason} onChange={(e) => setReason(e.target.value as RefundReason)}>
                 {Object.entries(REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </label>
             {byItem && (
-              <fieldset>
-                <legend className="mb-1 font-medium">Items</legend>
+              <fieldset className="space-y-2">
+                <legend className="mb-1.5 font-medium">Items</legend>
                 {order.items.map((item, i) => (
-                  <label key={i} className="flex items-center gap-2 py-1">
+                  <label key={i} className="flex min-h-11 items-center gap-3 rounded-xl border border-line px-3 has-checked:border-accent/40 has-checked:bg-soft">
                     <input
                       type="checkbox"
-                      className="h-4 w-4 accent-pine"
                       checked={items.includes(i)}
                       onChange={() => setItems((all) => (all.includes(i) ? all.filter((x) => x !== i) : [...all, i]))}
                     />
@@ -118,16 +117,16 @@ export function ActionDialog({ ticketId, order, kind, onClose, onDone }: {
               </fieldset>
             )}
             {reason === "goodwill" && (
-              <label className="block font-medium">
+              <label className="label">
                 Amount in dollars
-                <input className="field mt-1 block w-32 tabular-nums" inputMode="decimal" pattern="\d+(\.\d{1,2})?" value={amount} onChange={(e) => setAmount(e.target.value)} />
+                <input className="field max-w-36 tabular-nums" inputMode="decimal" pattern="\d+(\.\d{1,2})?" value={amount} onChange={(e) => setAmount(e.target.value)} />
               </label>
             )}
           </>
         )}
         {kind === "change_address" && <AddressFields value={address} onChange={setAddress} />}
-        {decision && <Rules rules={decision.rules} />}
-        {error && <p role="alert" className="text-late">{error}</p>}
+        {decision && <div className="well p-4"><Rules rules={decision.rules} /></div>}
+        {error && <p role="alert" className="rounded-xl bg-bad-soft px-3 py-2 text-bad">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose}>Close</button>
           <button className="btn btn-primary" disabled={busy || !decision || decision.outcome === "denied"}>{label}</button>

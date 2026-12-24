@@ -2,13 +2,13 @@ import type { Address } from "../api";
 
 export function AddressFields({ value, onChange }: { value: Address; onChange: (a: Address) => void }) {
   const field = (key: keyof Address, label: string, autoComplete: string, className = "") => (
-    <label className={`block font-medium ${className}`}>
+    <label className={`label ${className}`}>
       {label}
       <input
         required
         maxLength={80}
         autoComplete={autoComplete}
-        className="field mt-1 block w-full font-normal"
+        className="field"
         value={value[key]}
         onChange={(e) => onChange({ ...value, [key]: e.target.value })}
       />

@@ -73,6 +73,11 @@ function current(): Server {
   else if (!server || Date.now() - saved.at > 12 * HOUR) {
     clear();
     open({ build: __BUILD__, start: Date.now(), rev: 0, used: false, at: Date.now(), rows: {} });
+    // The first look finds the spike, the second the chats that belong to it, as on a server that has been running.
+    server!.engine.incidents.scan(true);
+    server!.engine.incidents.scan(true);
+    writes = server!.store.writes;
+    saved.rows = server!.store.changes();
     write();
   }
   return server!;

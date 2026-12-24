@@ -8,6 +8,7 @@ import ChatWidget from "./widget/ChatWidget";
 
 // The workspace loads on demand, keeping the widget small.
 const Shell = lazy(() => import("./workspace/Shell"));
+const Overview = lazy(() => import("./workspace/Overview"));
 const Inbox = lazy(() => import("./workspace/Inbox"));
 const Knowledge = lazy(() => import("./workspace/Knowledge"));
 const Incidents = lazy(() => import("./workspace/Incidents"));
@@ -23,7 +24,8 @@ createRoot(document.getElementById("root")!).render(
           {/* Loaded inside an iframe by public/embed.js on any website. */}
           <Route path="/widget" element={<ChatWidget mode="embedded" />} />
           <Route path="/dashboard" element={<Shell />}>
-            <Route index element={<Navigate to="inbox" replace />} />
+            <Route index element={<Navigate to="overview" replace />} />
+            <Route path="overview" element={<Overview />} />
             <Route path="inbox" element={<Inbox />} />
             <Route path="inbox/:ticketId" element={<Inbox />} />
             <Route path="conversations" element={<Navigate to="../inbox" replace />} />
@@ -38,7 +40,7 @@ createRoot(document.getElementById("root")!).render(
             {/* Addresses from the first release. */}
             <Route path="knowledge-base" element={<Navigate to="../knowledge" replace />} />
             <Route path="model-quality" element={<Navigate to="../reports/answers" replace />} />
-            <Route path="*" element={<Navigate to="/dashboard/inbox" replace />} />
+            <Route path="*" element={<Navigate to="/dashboard/overview" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

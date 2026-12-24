@@ -15,7 +15,7 @@ export async function send(path: string, init: RequestInit): Promise<Response> {
 export const demo: Demo | null = {
   startOver: () => server().then(async ({ forget }) => {
     await forget();
-    location.hash = "#/dashboard/inbox";
+    location.hash = "#/dashboard/overview";
     location.reload();
   }),
 };

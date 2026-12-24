@@ -1,10 +1,10 @@
 # Fernway Support
 
-A support desk with an AI assistant. The chat widget answers from the help center, lets verified customers fix their own orders, and hands over to a person when it should. Agents work the rest from one keyboard-driven inbox.
+A support desk with an AI assistant. The chat widget answers from the help center, lets verified customers fix their own orders, and hands over to a person when it should. The team works the rest from one inbox.
 
 **[Live demo](https://sibrahimpa1.github.io/ai-support-chatbot/)**
 
-![Agent inbox with a refund waiting for approval](docs/screenshots/inbox.png)
+![Overview with chats per day, a spike to answer and what needs a person](docs/screenshots/overview.png)
 
 FastAPI, React and Claude. Without an API key it runs offline and quotes the help center directly.
 
@@ -30,6 +30,8 @@ For answers written by Claude, copy `.env.example` to `.env` and set `ANTHROPIC_
 ## What it does
 
 **Order actions behind an identity check.** Customers confirm themselves with a one-time code, then cancel an order, change its address or ask for a refund. A policy decides each request: small refunds go through, larger ones wait for a person, and the rest are refused with the rule that stopped them. Leads set the limits. Nobody approves their own request, and the same item or double charge cannot be refunded twice.
+
+![Agent inbox with a refund waiting for approval](docs/screenshots/inbox.png)
 
 ![Cancelling an order from the chat](docs/screenshots/storefront.png)
 

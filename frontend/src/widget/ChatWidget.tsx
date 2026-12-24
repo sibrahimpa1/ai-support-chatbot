@@ -1,12 +1,13 @@
-import { ArrowUp, ChevronLeft, MessageCircle, SquarePen, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { ArrowUp, BookOpen, ChevronLeft, MessageCircle, Package, RotateCcw, ShieldCheck, SquarePen, ThumbsDown, ThumbsUp, UserRound, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, chatApi, uid, type Chat, type Message, type Offer } from "../api";
 import { Mark } from "../Mark";
 import { RichText } from "../RichText";
+import { Avatar } from "../ui";
 import SelfService from "./SelfService";
 
 const STORAGE_KEY = "fernway-chat";
-const STARTERS = ["Where is my order?", "How do I return something?", "Talk to a person"];
+const STARTERS: [string, LucideIcon][] = [["Where is my order?", Package], ["How do I return something?", RotateCcw], ["Talk to a person", UserRound]];
 const OFFER_LABEL: Record<Offer["kind"], string> = {
   cancel_order: "Cancel an order",
   change_address: "Change the address",
@@ -43,13 +44,21 @@ function save(chat: Chat | null) {
   }
 }
 
+/** Text put into the message box from outside. `at` tells the same question asked twice apart. */
+export interface Question {
+  text: string;
+  at: number;
+}
+
 interface Props {
   /** "floating" adds a launcher button; "embedded" fills its container (iframe). */
   mode?: "floating" | "embedded";
   defaultOpen?: boolean;
+  question?: Question | null;
+  onOpenChange?: (open: boolean) => void;
 }
 
-export default function ChatWidget({ mode = "floating", defaultOpen = false }: Props) {
+export default function ChatWidget({ mode = "floating", defaultOpen = false, question, onOpenChange }: Props) {
   const [open, setOpen] = useState(defaultOpen || mode === "embedded");
   const [chat, setChat] = useState<Chat | null>(savedChat);
   const [messages, setMessages] = useState<Message[]>([WELCOME]);
@@ -111,6 +120,16 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: P
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [messages, waiting, open, service]);
+
+  useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
+
+  useEffect(() => {
+    if (!question) return;
+    setOpen(true);
+    setService(null);
+    setInput(question.text);
+    field.current?.focus();
+  }, [question]);
 
   useEffect(() => {
     if (open && !service) field.current?.focus();
@@ -177,29 +196,35 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: P
           launcher.current?.focus();
         }
       }}
-      className={`flex flex-col overflow-hidden bg-white text-base ${
+      className={`flex flex-col overflow-hidden bg-white text-[15px] ${
         mode === "embedded"
           ? "h-full w-full"
-          : "rise fixed inset-x-3 bottom-20 z-40 h-[min(620px,calc(100dvh-6.5rem))] rounded-lg border border-line shadow-xl sm:left-auto sm:right-6 sm:bottom-24 sm:w-[380px]"
+          : "rise fixed inset-x-3 bottom-20 z-40 h-[min(680px,calc(100dvh-6.5rem))] sm:h-[min(680px,calc(100dvh-11.5rem))] rounded-3xl border border-line shadow-float sm:left-auto sm:right-6 sm:bottom-24 sm:w-[396px] lg:right-8"
       }`}
     >
-      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line px-4">
+      <header className="brand flex shrink-0 items-center gap-3 px-4 py-3.5 text-white">
         {service ? (
-          <button className="btn btn-quiet btn-icon -ml-2" aria-label="Back to the chat" onClick={() => setService(null)}>
-            <ChevronLeft size={18} />
+          <button className="btn btn-clear btn-icon border-transparent" aria-label="Back to the chat" onClick={() => setService(null)}>
+            <ChevronLeft size={20} />
           </button>
         ) : (
-          <span className="text-pine"><Mark size={22} /></span>
+          <span className="relative grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/18 text-sm font-semibold">
+            {withTeam && agent ? agent[0] : <Mark size={22} />}
+            <span className="absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-accent-deep bg-accent-fresh" />
+          </span>
         )}
-        <p className="mr-auto font-semibold">{service ? "Your orders" : withTeam ? (agent ? `${agent} from Fernway` : "Fernway team") : "Fern"}</p>
+        <div className="mr-auto min-w-0">
+          <p className="truncate text-base leading-5 font-semibold">{service ? "Your orders" : withTeam ? (agent ?? "Fernway team") : "Fern"}</p>
+          {!service && <p className="text-xs">{withTeam ? "Support team" : "Virtual assistant"}</p>}
+        </div>
         {!service && chat && (
-          <button className="btn btn-quiet btn-icon" title="New chat" aria-label="New chat" onClick={reset}>
-            <SquarePen size={16} />
+          <button className="btn btn-clear btn-icon border-transparent bg-transparent" title="New chat" aria-label="New chat" onClick={reset}>
+            <SquarePen size={18} />
           </button>
         )}
         {mode === "floating" && (
-          <button className="btn btn-quiet btn-icon -mr-2" aria-label="Close chat" onClick={() => setOpen(false)}>
-            <X size={18} />
+          <button className="btn btn-clear btn-icon -mr-1 border-transparent bg-transparent" aria-label="Close chat" onClick={() => setOpen(false)}>
+            <X size={20} />
           </button>
         )}
       </header>
@@ -208,13 +233,13 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: P
         <SelfService chat={chat} offer={service} onClose={() => (setService(null), sync())} />
       ) : (
         <>
-          <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 py-4" role="log" aria-label="Messages">
+          <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto bg-well px-4 py-5" role="log" aria-label="Messages">
             <div className="space-y-3">
               {messages.map((m) => (
                 <Bubble key={m.id} message={m} offer={m === lastOffer ? m.meta!.offer! : null} onOffer={startService} />
               ))}
               {waiting && !withTeam && (
-                <div role="status" aria-label="Fern is typing" className="flex gap-1 px-1 py-2">
+                <div role="status" aria-label="Fern is typing" className="ml-9 flex w-fit gap-1 rounded-2xl rounded-bl-md border border-line bg-white px-4 py-3.5">
                   {[0, 1, 2].map((i) => (
                     <span key={i} className="typing-dot h-1.5 w-1.5 rounded-full bg-muted" style={{ animationDelay: `${i * 0.2}s` }} />
                   ))}
@@ -222,21 +247,21 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: P
               )}
             </div>
             {messages.length === 1 && !waiting && (
-              <div className="mt-4 flex flex-col items-start gap-2">
-                {STARTERS.map((q) => (
-                  <button key={q} className="btn h-9 text-pine" onClick={() => send(q)}>{q}</button>
+              <div className="mt-4 ml-9 flex flex-col items-start gap-2">
+                {STARTERS.map(([q, Icon]) => (
+                  <button key={q} className="btn rounded-full border-accent/25 text-accent-ink hover:bg-soft" onClick={() => send(q)}><Icon size={16} aria-hidden="true" /> {q}</button>
                 ))}
               </div>
             )}
             {answered && !withTeam && !waiting && (
-              <div className="mt-4 flex items-center gap-1 text-sm">
+              <div className="mt-3 ml-9 flex items-center gap-1 text-sm">
                 {rated ? (
                   <span className="text-muted">Thank you</span>
                 ) : (
                   [true, false].map((good) => (
                     <button
                       key={String(good)}
-                      className="btn btn-quiet btn-icon"
+                      className="btn btn-quiet btn-sm btn-icon"
                       aria-label={good ? "This helped" : "This did not help"}
                       title={good ? "This helped" : "This did not help"}
                       onClick={() => chat && chatApi.feedback(chat, good).then(() => setRated(true), () => setError("Could not save your rating"))}
@@ -245,14 +270,14 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: P
                     </button>
                   ))
                 )}
-                <button className="btn btn-quiet ml-auto" onClick={askForPerson}>Talk to a person</button>
+                <button className="btn btn-quiet btn-sm ml-auto" onClick={askForPerson}><UserRound size={15} aria-hidden="true" /> Talk to a person</button>
               </div>
             )}
           </div>
 
-          {error && <p role="alert" className="bg-late-bg px-4 py-2 text-sm text-late">{error}</p>}
+          {error && <p role="alert" className="bg-bad-soft px-4 py-2.5 text-sm text-bad">{error}</p>}
           <form
-            className="flex items-end gap-2 border-t border-line p-3"
+            className="flex items-end gap-2 border-t border-line bg-white p-3"
             onSubmit={(e) => {
               e.preventDefault();
               send(input);
@@ -272,9 +297,9 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: P
                   send(input);
                 }
               }}
-              className="field max-h-28 min-h-10 flex-1 resize-none py-2 text-base [field-sizing:content]"
+              className="field max-h-28 min-h-11 flex-1 resize-none rounded-[22px] px-4 text-[15px] [field-sizing:content]"
             />
-            <button className="btn btn-primary h-10 w-10 px-0" disabled={!input.trim() || waiting} aria-label="Send">
+            <button className="btn btn-primary h-11 w-11 rounded-full px-0" disabled={!input.trim() || waiting} aria-label="Send">
               <ArrowUp size={18} />
             </button>
           </form>
@@ -290,7 +315,7 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: P
       <button
         ref={launcher}
         onClick={() => setOpen((o) => !o)}
-        className="fixed right-4 bottom-4 z-40 flex h-13 w-13 items-center justify-center rounded-full bg-forest text-white shadow-lg hover:bg-pine-dark sm:right-6 sm:bottom-6"
+        className="fixed right-4 bottom-4 z-40 flex h-14 w-14 items-center justify-center rounded-full brand text-white shadow-float transition-transform hover:scale-105 sm:right-6 sm:bottom-6 lg:right-8"
         aria-label={open ? "Close chat" : "Open chat"}
         aria-expanded={open}
       >
@@ -302,20 +327,32 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false }: P
 
 function Bubble({ message: m, offer, onOffer }: { message: Message; offer: Offer | null; onOffer: (o: Offer) => void }) {
   const button = offer && (
-    <button className="btn mt-2 h-9 border-pine font-semibold text-pine" onClick={() => onOffer(offer)}>{OFFER_LABEL[offer.kind]}</button>
+    <button className="btn btn-primary mt-2" onClick={() => onOffer(offer)}><ShieldCheck size={16} aria-hidden="true" /> {OFFER_LABEL[offer.kind]}</button>
   );
   if (m.role === "system") {
-    return <div className="text-center text-sm text-muted"><p>{m.content}</p>{button}</div>;
+    return <div className="py-1 text-center text-xs text-muted"><p>{m.content}</p>{button}</div>;
   }
-  const mine = m.role === "user";
+  if (m.role === "user") {
+    return (
+      <div className="brand ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 break-words text-white">
+        <RichText text={m.content} />
+      </div>
+    );
+  }
+  const person = m.role === "agent";
   return (
-    <div className={mine ? "flex justify-end" : ""}>
-      <div className="max-w-[88%]">
-        {m.role === "agent" && <p className="mb-0.5 text-sm font-semibold">{m.author ?? "Fernway"}</p>}
-        <div className={`rounded-lg px-3 py-2 break-words ${mine ? "bg-pine text-white" : m.role === "agent" ? "border border-line bg-white" : "bg-ground"}`}>
+    <div className="flex items-end gap-2">
+      <Avatar name={m.author ?? "Fernway"} look={person ? "agent" : "bot"} size="sm" />
+      <div className="max-w-[85%] min-w-0">
+        {person && <p className="mb-1 text-xs font-medium text-muted">{m.author ?? "Fernway"}</p>}
+        <div className="rounded-2xl rounded-bl-md border border-line bg-white px-4 py-2.5 break-words">
           <RichText text={m.content} />
+          {m.role === "assistant" && m.sources.length > 0 && (
+            <p className="mt-2.5 flex items-start gap-1.5 border-t border-line pt-2 text-xs text-accent-ink">
+              <BookOpen size={14} className="mt-px shrink-0" aria-hidden="true" /> {m.sources.join(", ")}
+            </p>
+          )}
         </div>
-        {m.role === "assistant" && m.sources.length > 0 && <p className="mt-1 text-xs text-muted">From “{m.sources.join("”, “")}”</p>}
         {button}
       </div>
     </div>

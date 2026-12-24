@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type Session } from "./api";
+import { Mark } from "./Mark";
+import { Failed } from "./ui";
 
 interface SessionValue extends Session {
   staff: NonNullable<Session["staff"]>;
@@ -41,11 +43,8 @@ export function SessionGate({ children }: { children: ReactNode }) {
 
   if (failed) {
     return (
-      <div className="flex min-h-full flex-col items-center justify-center gap-3 text-sm">
-        <p>The support server is not responding.</p>
-        <button onClick={load} className="btn">
-          Try again
-        </button>
+      <div className="grid min-h-full place-items-center p-6">
+        <div className="card w-full max-w-sm"><Failed error="The support server is not responding" retry={load} /></div>
       </div>
     );
   }
@@ -92,18 +91,19 @@ function SignIn({ onDone }: { onDone: () => void }) {
 
   return (
     <main className="flex min-h-full items-center justify-center p-6">
-      <form onSubmit={submit} className="panel w-full max-w-xs space-y-4 p-6">
-        <h1 className="text-xl font-semibold">Fernway Support</h1>
-        <label className="block text-sm font-medium">
+      <form onSubmit={submit} className="card w-full max-w-sm space-y-5 p-8">
+        <span className="brand grid h-12 w-12 place-items-center rounded-2xl text-white shadow-accent"><Mark size={26} /></span>
+        <h1>Fernway Support</h1>
+        <label className="label">
           Email
-          <input name="email" type="email" autoComplete="username" required autoFocus className="field mt-1 block w-full" />
+          <input name="email" type="email" autoComplete="username" required autoFocus className="field" />
         </label>
-        <label className="block text-sm font-medium">
+        <label className="label">
           Password
-          <input name="password" type="password" autoComplete="current-password" required className="field mt-1 block w-full" />
+          <input name="password" type="password" autoComplete="current-password" required className="field" />
         </label>
         {error && (
-          <p role="alert" className="text-sm text-late">
+          <p role="alert" className="rounded-xl bg-bad-soft px-3 py-2 text-bad">
             {error}
           </p>
         )}

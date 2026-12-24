@@ -1,9 +1,9 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Lock, RotateCcw, SendHorizontal, Sparkles } from "lucide-react";
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, uid, type Message, type Priority, type Ticket, type Viewer } from "../api";
 import { clock, firstName, percent, topic } from "../format";
 import { RichText } from "../RichText";
-import { Failed, Loading, usePolling, useToast } from "../ui";
+import { Avatar, Failed, Loading, usePolling, useToast } from "../ui";
 import { AssignMenu } from "./Inbox";
 
 export interface ThreadHandle {
@@ -35,9 +35,11 @@ const Thread = forwardRef<ThreadHandle, Props>(function Thread({ conversationId,
   }));
 
   const count = data?.messages.length ?? 0;
+  // Also when the ticket arrives after the messages: the reply box then takes part of the height.
+  const replying = ticket !== null;
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [count]);
+  }, [count, replying]);
 
   // Tell the others this ticket is open here, and learn who else has it open.
   const id = ticket && ticket.status !== "resolved" ? ticket.id : null;
@@ -67,47 +69,51 @@ const Thread = forwardRef<ThreadHandle, Props>(function Thread({ conversationId,
 
   return (
     <>
-      <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-white px-4 py-2">
-        <button className="btn btn-quiet btn-icon -ml-2 md:hidden" aria-label="Back to the list" onClick={onBack}>
-          <ArrowLeft size={16} />
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3">
+        <button className="btn btn-quiet btn-icon -mx-2 md:hidden" aria-label="Back to the list" onClick={onBack}>
+          <ArrowLeft size={18} />
         </button>
-        <div className="mr-auto min-w-0">
-          <h1 className="truncate text-lg leading-6 font-semibold">{data.customer_name}</h1>
+        <Avatar name={data.customer_name} />
+        <div className="mr-auto min-w-0 flex-1 basis-28">
+          <h2 className="truncate leading-5">{data.customer_name}</h2>
           <p className="truncate text-xs text-muted">{ticket ? `#${ticket.id} · ${ticket.reason.split(/ \(| \//)[0]}` : topic(data.intent)}</p>
         </div>
         {ticket ? (
           <div className="flex items-center gap-2">
+            <span className="relative max-sm:hidden">
             <select
               aria-label="Priority"
-              className="field max-sm:hidden"
+              className="btn btn-sm appearance-none pr-8"
               value={ticket.priority}
               onChange={(e) => change(() => api.updateTicket(ticket.id, { priority: e.target.value as Priority, version: ticket.version }))}
             >
               {PRIORITIES.map((p) => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}
             </select>
+            <ChevronDown size={14} className="pointer-events-none absolute top-3 right-2.5 text-muted" aria-hidden="true" />
+            </span>
             <AssignMenu
               label={ticket.assignee ? firstName(ticket.assignee) : "Assign"}
               current={ticket.assignee_id}
               onPick={(person) => change(() => api.assign(ticket.id, person, ticket.version))}
             />
             {ticket.status === "resolved" ? (
-              <button className="btn" onClick={() => change(() => api.updateTicket(ticket.id, { status: "in_progress" }))}>Reopen</button>
+              <button className="btn btn-sm" onClick={() => change(() => api.updateTicket(ticket.id, { status: "in_progress" }))}><RotateCcw size={16} aria-hidden="true" /> Reopen</button>
             ) : (
-              <button className="btn" onClick={() => onResolve(ticket)}>Resolve</button>
+              <button className="btn btn-sm" onClick={() => onResolve(ticket)}><Check size={16} className="text-good" aria-hidden="true" /> Resolve</button>
             )}
             {detailsButton}
           </div>
         ) : (
-          <button className="btn" onClick={() => change(() => api.takeOver(conversationId))}>Take over</button>
+          <button className="btn btn-primary btn-sm" onClick={() => change(() => api.takeOver(conversationId))}>Take over</button>
         )}
       </header>
 
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
-        <ol className="mx-auto max-w-2xl space-y-4">
+      <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto bg-well px-4 py-6 last:rounded-b-[19px]">
+        <ol className="mx-auto max-w-2xl space-y-5">
           {data.messages.map((m, i) => (
             <Fragment key={m.id}>
               {newDay(data.messages[i - 1], m) && (
-                <li className="text-center text-xs text-muted">{new Date(m.created_at).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</li>
+                <li className="flex items-center gap-3 text-xs text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">{new Date(m.created_at).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</li>
               )}
               <Bubble message={m} customer={data.customer_name} />
             </Fragment>
@@ -142,26 +148,30 @@ export default Thread;
 const newDay = (a: Message | undefined, b: Message) => a != null && a.created_at.slice(0, 10) !== b.created_at.slice(0, 10);
 
 function Bubble({ message: m, customer }: { message: Message; customer: string }) {
-  if (m.role === "system") return <li className="text-center text-xs text-muted">{m.content}</li>;
+  if (m.role === "system") return <li className="mx-auto w-fit max-w-full rounded-2xl bg-ink/5 px-3.5 py-1 text-center text-xs text-muted">{m.content}</li>;
   const mine = m.role !== "user";
   const who = m.role === "user" ? firstName(customer) : m.role === "assistant" ? "Fern" : m.author ? firstName(m.author) : "Agent";
   const look = {
-    user: "bg-ground border-ground",
-    assistant: "bg-fern border-fern",
-    agent: "bg-pine border-pine text-white",
-    note: "bg-soon-bg border-[#ecdcb4]",
+    user: "rounded-bl-md border border-line bg-white",
+    assistant: "rounded-br-md bg-[#d8f3e0]",
+    agent: "brand rounded-br-md text-white",
+    note: "rounded-br-md border border-warn/20 bg-warn-soft",
   }[m.role];
   return (
-    <li className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
-      <p className="mb-1 text-xs text-muted">
-        <span className="font-medium text-ink">{who}</span> {m.role === "note" && "note "}
-        <time dateTime={m.created_at}>{clock(m.created_at).split(", ").at(-1)}</time>
-        {m.role === "assistant" && m.confidence != null && (
-          <span title={`Read as: ${topic(m.intent)}`}> · {percent(m.confidence)} sure</span>
-        )}
-      </p>
-      <div className={`max-w-[85%] rounded-lg border px-3 py-2 leading-5 break-words ${look}`}>
-        <RichText text={m.content} />
+    <li className={`flex items-end gap-2.5 ${mine ? "flex-row-reverse" : ""}`}>
+      <Avatar name={who === "Fern" ? who : (m.role === "user" ? customer : (m.author ?? "Agent"))} look={m.role === "user" ? "customer" : m.role === "assistant" ? "bot" : "agent"} size="sm" />
+      <div className={`flex min-w-0 max-w-[82%] flex-col ${mine ? "items-end" : "items-start"}`}>
+        <p className="mb-1 flex items-center gap-1.5 text-xs text-muted">
+          {m.role === "note" && <Lock size={12} aria-hidden="true" />}
+          <span className="font-medium text-ink">{who}</span> {m.role === "note" && "note"}
+          <time dateTime={m.created_at}>{clock(m.created_at).split(", ").at(-1)}</time>
+          {m.role === "assistant" && m.confidence != null && (
+            <span className="badge badge-accent h-5 px-2" title={`Read as: ${topic(m.intent)}`}>{percent(m.confidence)} sure</span>
+          )}
+        </p>
+        <div className={`max-w-full rounded-2xl px-4 py-2.5 leading-5 break-words ${look}`}>
+          <RichText text={m.content} />
+        </div>
       </div>
     </li>
   );
@@ -237,15 +247,15 @@ const Composer = forwardRef<ThreadHandle, {
 
   const typist = others.find((v) => v.typing) ?? others[0];
   return (
-    <div className="border-t border-line bg-white px-4 py-3">
+    <div className="border-t border-line p-3 sm:px-4">
       <div className="mx-auto max-w-2xl">
         {typist && (
-          <p role="status" className="mb-2 rounded-md bg-soon-bg px-3 py-1.5 font-medium text-soon">
+          <p role="status" className="mb-2 rounded-xl bg-warn-soft px-3 py-2 font-medium text-warn">
             {typist.name} {typist.typing ? "is writing a reply" : "has this open too"}
           </p>
         )}
-        {problem && <p role="alert" className="mb-2 rounded-md bg-late-bg px-3 py-1.5 text-late">{problem}</p>}
-        <div className={`rounded-lg border has-[textarea:focus]:border-pine has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-pine ${mode === "note" ? "border-[#e0cc98] bg-soon-bg" : "border-[#b5ac97] bg-white"}`}>
+        {problem && <p role="alert" className="mb-2 rounded-xl bg-bad-soft px-3 py-2 text-bad">{problem}</p>}
+        <div className={`rounded-2xl border transition-shadow has-[textarea:focus]:border-accent has-[textarea:focus]:ring-3 has-[textarea:focus]:ring-accent/15 ${mode === "note" ? "border-warn/30 bg-warn-soft" : "border-line-strong bg-white"}`}>
           <textarea
             ref={box}
             value={text}
@@ -261,15 +271,15 @@ const Composer = forwardRef<ThreadHandle, {
                 send();
               }
             }}
-            className="bare block w-full resize-none bg-transparent px-3 pt-2.5 pb-1 leading-5 placeholder:text-muted"
+            className="bare block w-full resize-none bg-transparent px-4 pt-3 pb-1 leading-5 placeholder:text-muted"
           />
-          <div className="flex items-center gap-1 p-1.5">
-            <button className={`btn btn-quiet ${mode === "reply" ? "font-semibold text-ink" : ""}`} aria-pressed={mode === "reply"} onClick={() => change("reply")}>Reply</button>
-            <button className={`btn btn-quiet ${mode === "note" ? "font-semibold text-ink" : ""}`} aria-pressed={mode === "note"} onClick={() => change("note")}>Note</button>
-            {mode === "reply" && <button className="btn btn-quiet" disabled={busy} onClick={draft}>Draft</button>}
+          <div className="flex items-center gap-1 p-2">
+            <button className={`btn btn-quiet btn-sm ${mode === "reply" ? "bg-ink/7 text-ink" : ""}`} aria-pressed={mode === "reply"} onClick={() => change("reply")}>Reply</button>
+            <button className={`btn btn-quiet btn-sm ${mode === "note" ? "bg-ink/7 text-ink" : ""}`} aria-pressed={mode === "note"} onClick={() => change("note")}>Note</button>
+            {mode === "reply" && <button className="btn btn-quiet btn-sm text-accent-ink" disabled={busy} onClick={draft}><Sparkles size={15} aria-hidden="true" /> Draft</button>}
             <span className="min-w-0 truncate px-1 text-xs text-muted">{source}</span>
-            <button className="btn btn-primary ml-auto" disabled={busy || !text.trim()} onClick={send} title="Ctrl or ⌘ + Enter">
-              {mode === "note" ? "Add note" : "Send"}
+            <button className="btn btn-primary btn-sm ml-auto" disabled={busy || !text.trim()} onClick={send} title="Ctrl or ⌘ + Enter">
+              {mode === "note" ? "Add note" : <>Send <SendHorizontal size={15} aria-hidden="true" /></>}
             </button>
           </div>
         </div>

@@ -1,15 +1,15 @@
-import { BookOpen, ChartColumn, Check, Inbox, Settings, TriangleAlert, type LucideIcon } from "lucide-react";
-import { useEffect, Suspense } from "react";
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { BookOpen, ChartColumn, Check, Inbox, LayoutDashboard, LogOut, Moon, RotateCcw, Settings, Store, Sun, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Suspense, useEffect } from "react";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { api } from "../api";
-import { initials } from "../format";
 import { Mark } from "../Mark";
-import { demo } from "../runtime";
+import { demo as live } from "../runtime";
 import { SessionGate, useSession } from "../session";
-import { Loading, MenuItem, Popover, Toasts, usePolling, useToast } from "../ui";
+import { Avatar, Loading, MenuItem, Popover, Toasts, usePolling, useToast } from "../ui";
 
 const REPO = "https://github.com/sibrahimpa1/ai-support-chatbot";
 const NAV: { to: string; label: string; icon: LucideIcon }[] = [
+  { to: "overview", label: "Overview", icon: LayoutDashboard },
   { to: "inbox", label: "Inbox", icon: Inbox },
   { to: "incidents", label: "Incidents", icon: TriangleAlert },
   { to: "knowledge", label: "Knowledge", icon: BookOpen },
@@ -21,70 +21,95 @@ export default function Shell() {
   return (
     <SessionGate>
       <Toasts>
-        <div className="flex h-full flex-col-reverse md:flex-row">
-          <Rail />
-          <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <div className="flex h-full flex-col">
+          <TopBar />
+          <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
             <Suspense fallback={<Loading />}>
               <Outlet />
             </Suspense>
           </main>
+          <div className="shrink-0 px-2 pb-2 md:hidden">
+            <Nav phone />
+          </div>
         </div>
       </Toasts>
     </SessionGate>
   );
 }
 
-function Rail() {
+function TopBar() {
   const { demo } = useSession();
-  const { data: incidents, refresh: recount } = usePolling(api.incidents, 15000);
-  useEffect(() => {
-    window.addEventListener("incidents-changed", recount);
-    return () => window.removeEventListener("incidents-changed", recount);
-  }, [recount]);
-  const waiting = incidents?.filter((i) => i.status !== "resolved").length ?? 0;
   return (
-    <header className="flex h-14 shrink-0 items-stretch bg-forest text-[#c9d6c6] md:h-full md:w-[76px] md:flex-col md:items-center md:py-3">
-      <Link to="/dashboard/inbox" aria-label="Fernway" className="mb-3 hidden text-white md:block"><Mark size={30} /></Link>
-      <nav aria-label="Main" className="flex flex-1 md:flex-none md:flex-col md:gap-1">
-        {NAV.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={`/dashboard/${to}`}
-            className={({ isActive }) =>
-              `relative flex flex-1 flex-col items-center justify-center gap-1 text-xs md:h-14 md:w-[68px] md:flex-none md:rounded-lg ${
-                isActive ? "bg-[#33543f] font-semibold text-white" : "hover:text-white"
-              }`
-            }
-          >
-            <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
-            {label}
-            {to === "incidents" && waiting > 0 && (
-              <span className="absolute top-1 left-1/2 ml-1.5 h-4 min-w-4 rounded-full bg-[#f0b64a] px-1 text-center text-xs leading-4 font-semibold text-ink">{waiting}</span>
-            )}
-          </NavLink>
-        ))}
-      </nav>
-      <div className="flex items-center justify-center max-md:w-14 md:mt-auto md:flex-col md:gap-3">
-        {demo && <span className="max-md:hidden"><About /></span>}
+    <header className="relative z-30 mx-2 mt-2 flex shrink-0 items-center gap-3 rounded-[20px] border border-line bg-white p-2 shadow-card md:mx-4 md:mt-3 lg:mx-8">
+      <Link to="/dashboard/overview" className="flex items-center gap-2.5 rounded-xl text-base font-semibold tracking-tight">
+        <span className="fresh grid h-9 w-9 place-items-center rounded-xl text-white shadow-accent"><Mark size={20} /></span>
+        <span className="whitespace-nowrap md:max-xl:sr-only">Fernway Support</span>
+      </Link>
+      <div className="mx-auto max-md:hidden"><Nav /></div>
+      <div className="flex items-center gap-3 max-md:ml-auto">
+        {demo && (
+          <span className="max-xl:hidden">
+            <Popover className="rounded-lg text-xs text-muted underline underline-offset-3 hover:text-ink" button="Demo data">{() => <About />}</Popover>
+          </span>
+        )}
         <Me />
       </div>
     </header>
   );
 }
 
-function AboutText() {
+function Nav({ phone }: { phone?: boolean }) {
+  const { staff } = useSession();
+  const page = useLocation().pathname.split("/")[2];
+  const { data: incidents, refresh: recount } = usePolling(api.incidents, 15000);
+  const { data: tickets } = usePolling(() => api.tickets("active"), 15000);
+  useEffect(() => {
+    window.addEventListener("incidents-changed", recount);
+    return () => window.removeEventListener("incidents-changed", recount);
+  }, [recount]);
+  const counts: Record<string, [number, string]> = {
+    inbox: [tickets?.filter((t) => t.assignee_id === staff.id).length ?? 0, "assigned to you"],
+    incidents: [incidents?.filter((i) => i.status !== "resolved").length ?? 0, "open"],
+  };
   return (
-    <div className="w-60 space-y-2 p-2.5">
-      <p>Fernway and everyone in it are fictional.</p>
-      <Link className="link block" to="/">Open the store</Link>
-      <a className="link block" href={REPO} target="_blank" rel="noreferrer">Source on GitHub</a>
-      {demo && <button className="link block" onClick={demo.startOver}>Start over</button>}
-    </div>
+    <nav aria-label="Main" className={phone ? "flex justify-between rounded-[22px] border border-line bg-white p-1.5 shadow-float" : "flex gap-0.5"}>
+      {NAV.filter((n) => !phone || n.to !== "settings").map(({ to, label, icon: Icon }) => {
+        const [count, what] = counts[to] ?? [0, ""];
+        const active = page === to || (to === "inbox" && page === "conversations");
+        return (
+          <Link
+            key={to}
+            to={`/dashboard/${to}`}
+            aria-current={active ? "page" : undefined}
+            className={`group relative flex items-center font-medium transition-colors ${phone ? "flex-1 flex-col gap-1 rounded-2xl py-1.5 text-xs" : "h-10 gap-2 rounded-full px-3 lg:px-3.5"} ${
+              active ? "brand text-white" : "text-muted hover:bg-ink/5 hover:text-ink"
+            }`}
+          >
+            <Icon size={phone ? 20 : 17} strokeWidth={1.9} aria-hidden="true" />
+            {label}
+            {count > 0 && (
+              <span className={`rounded-full bg-soft px-1.5 text-center text-xs leading-5 font-semibold text-accent-ink group-aria-[current]:bg-white min-w-5 ${phone ? "absolute top-0.5 left-1/2 ml-1.5" : ""}`}>
+                {count}<span className="sr-only"> {what}</span>
+              </span>
+            )}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }
 
+const ITEM = "flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 text-left transition-colors hover:bg-ink/5";
+
 function About() {
-  return <Popover align="rail" className="rounded-md px-1 py-1 text-xs hover:text-white" button="Demo data">{() => <AboutText />}</Popover>;
+  return (
+    <>
+      <p className="px-3 pt-2 pb-1 text-muted">Fernway and everyone in it are fictional.</p>
+      <Link className={ITEM} to="/"><Store size={16} className="text-muted" aria-hidden="true" /> Open the shop</Link>
+      <a className={ITEM} href={REPO} target="_blank" rel="noreferrer"><BookOpen size={16} className="text-muted" aria-hidden="true" /> Source on GitHub</a>
+      {live && <button className={ITEM} onClick={live.startOver}><RotateCcw size={16} className="text-muted" aria-hidden="true" /> Start over</button>}
+    </>
+  );
 }
 
 function Me() {
@@ -105,33 +130,43 @@ function Me() {
 
   return (
     <Popover
-      align="rail"
       label={`${staff.name}, ${away ? "away" : "available"}`}
-      className="relative flex h-9 w-9 items-center justify-center rounded-full bg-[#e7dcc0] text-sm font-semibold text-ink"
+      className="relative block rounded-full"
       button={
         <>
-          {initials(staff.name)}
-          <span className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-forest ${away ? "bg-[#b9b5a8]" : "bg-[#6fce93]"}`} />
+          <Avatar name={staff.name} look="agent" />
+          <span className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-white ${away ? "bg-[#9aa79e]" : "bg-[#22c55e]"}`} />
         </>
       }
     >
       {(close) => (
         <>
-          <p className="px-2.5 pt-1.5 font-semibold">{staff.name}</p>
-          <p className="px-2.5 pb-1.5 text-muted">{away ? "Away" : "Available"}</p>
-          <MenuItem onClick={() => (toggle(), close())}>{away ? "Set as available" : "Set as away"}</MenuItem>
-          {demo && (
-            <div role="group" aria-label="Work as" className="mt-1 border-t border-line pt-1">
-              {demo_staff.map((p) => (
-                <MenuItem key={p.id} checked={p.id === staff.id} onClick={() => switchTo(p.id)}>
-                  <span>{p.name} {p.role === "lead" && <span className="font-normal text-muted">lead</span>}</span>
-                  {p.id === staff.id && <Check size={14} />}
-                </MenuItem>
-              ))}
+          <div className="flex items-center gap-3 px-3 py-2">
+            <div className="mr-auto">
+              <p className="font-semibold">{staff.name}</p>
+              <p className="text-xs text-muted">{staff.role === "lead" ? "Team lead" : "Agent"}</p>
             </div>
+            <span className={`badge ${away ? "" : "badge-good"}`}>{away ? "Away" : "Available"}</span>
+          </div>
+          <button className={ITEM} onClick={() => (toggle(), close())}>
+            {away ? <Sun size={16} className="text-muted" aria-hidden="true" /> : <Moon size={16} className="text-muted" aria-hidden="true" />} {away ? "Set as available" : "Set as away"}
+          </button>
+          <Link to="/dashboard/settings" className={`${ITEM} md:hidden`} onClick={close}><Settings size={16} className="text-muted" aria-hidden="true" /> Settings</Link>
+          {demo ? (
+            <>
+              <div role="group" aria-label="Work as" className="mt-1.5 border-t border-line pt-1.5">
+                {demo_staff.map((p) => (
+                  <MenuItem key={p.id} checked={p.id === staff.id} onClick={() => switchTo(p.id)}>
+                    <span className="flex items-center gap-2.5"><Avatar name={p.name} look="agent" size="sm" /> {p.name}</span>
+                    {p.id === staff.id ? <Check size={16} /> : p.role === "lead" && <span className="badge">Lead</span>}
+                  </MenuItem>
+                ))}
+              </div>
+              <div className="mt-1.5 border-t border-line pt-1.5 xl:hidden"><About /></div>
+            </>
+          ) : (
+            <button className={ITEM} onClick={signOut}><LogOut size={16} className="text-muted" aria-hidden="true" /> Sign out</button>
           )}
-          {demo && <div className="mt-1 border-t border-line md:hidden"><AboutText /></div>}
-          {!demo && <MenuItem onClick={signOut}>Sign out</MenuItem>}
         </>
       )}
     </Popover>
