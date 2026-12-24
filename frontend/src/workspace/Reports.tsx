@@ -146,7 +146,7 @@ function Volume({ daily }: { daily: Report["daily"] }) {
         ) : (
           <>
             <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-pine" />Fern</span>
-            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-[#c98a2b]" />Team</span>
+            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-clay" />Team</span>
           </>
         )}
       </figcaption>
@@ -162,7 +162,7 @@ function Volume({ daily }: { daily: Report["daily"] }) {
             onBlur={() => setHover(null)}
             className={`relative flex h-full flex-1 flex-col justify-end gap-0.5 ${hover != null && hover !== i ? "opacity-50" : ""}`}
           >
-            <span className="mx-auto w-full max-w-7 rounded-t-sm bg-[#c98a2b]" style={{ height: `${(d.team / max) * 100}%` }} />
+            <span className="mx-auto w-full max-w-7 rounded-t-sm bg-clay" style={{ height: `${(d.team / max) * 100}%` }} />
             <span className="mx-auto w-full max-w-7 bg-pine" style={{ height: `${(d.bot / max) * 100}%` }} />
             {(i % Math.ceil(daily.length / 7) === 0) && (
               <span className="absolute top-full left-1/2 mt-1 -translate-x-1/2 text-xs whitespace-nowrap text-muted">{day(d.date + "T12:00:00")}</span>

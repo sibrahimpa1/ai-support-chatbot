@@ -17,7 +17,7 @@ export function Rules({ rules }: { rules: Rule[] }) {
             {r.ok ? <Check size={14} aria-label="Met" /> : r.blocks ? <X size={14} aria-label="Not possible" /> : <Minus size={14} aria-label="Needs approval" />}
           </span>
           <span>
-            {r.label} {r.detail !== r.label && <span className="text-muted">{r.detail}</span>}
+            {r.label} {(!r.ok || /\d/.test(r.detail)) && r.detail !== r.label && <span className="text-muted">{r.detail}</span>}
           </span>
         </li>
       ))}

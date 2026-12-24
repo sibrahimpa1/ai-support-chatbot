@@ -31,14 +31,14 @@
       "mrr": 0.7735507246376813
     },
     "Hybrid RRF (BM25 + embeddings)": {
-      "recall_at_1": 0.6304347826086957,
-      "recall_at_3": 0.8369565217391305,
-      "mrr": 0.7246376811594203
+      "recall_at_1": 0.6956521739130435,
+      "recall_at_3": 0.8586956521739131,
+      "mrr": 0.7681159420289856
     },
     "Embeddings + intent boost": {
-      "recall_at_1": 0.7391304347826086,
+      "recall_at_1": 0.7282608695652174,
       "recall_at_3": 0.8804347826086957,
-      "mrr": 0.8061594202898551
+      "mrr": 0.8007246376811594
     }
   },
   "escalation": {
@@ -48,15 +48,15 @@
       "escalation_f1": 0.6194690265486725,
       "self_service_rate": 0.5714285714285714,
       "answered_from_right_article": 0.4457831325301205,
-      "median_latency_ms": 0.1546254934510216
+      "median_latency_ms": 0.189624959602952
     },
     "Current: ML intents + embedding retrieval": {
       "escalation_precision": 0.7647058823529411,
       "escalation_recall": 1.0,
       "escalation_f1": 0.8666666666666667,
       "self_service_rate": 0.8681318681318682,
-      "answered_from_right_article": 0.7590361445783133,
-      "median_latency_ms": 11.47304199548671
+      "answered_from_right_article": 0.7469879518072289,
+      "median_latency_ms": 9.059624513611197
     }
   },
   "intent_errors": [

@@ -1,8 +1,10 @@
 @import "tailwindcss";
 @import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/bitter";
 
 @theme {
   --font-sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sign: "Bitter Variable", Georgia, serif;
 
   /* One type scale. Nothing on screen is smaller than 12px. */
   --text-xs: 0.75rem;
@@ -20,14 +22,17 @@
   --radius-md: 6px;
   --radius-lg: 10px;
 
-  --color-ink: #17231c;
-  --color-muted: #56655c;
-  --color-line: #dce2dd;
-  --color-ground: #f3f5f2;
-  --color-tint: #e6eee8;
+  --color-ink: #22261f;
+  --color-muted: #5d5a4d;
+  --color-line: #ddd5c3;
+  --color-ground: #f3eee2;
+  --color-tint: #e6dfcd;
   --color-pine: #1d5c3d;
   --color-pine-dark: #14442d;
-  --color-forest: #10281c;
+  --color-forest: #1b3526;
+
+  --color-fern: #e7efdf;
+  --color-clay: #b4632d;
 
   /* Status only. */
   --color-late: #b3261e;
@@ -58,6 +63,7 @@ body {
 @layer base {
   button, select, [role="button"], summary { cursor: pointer; }
   button:disabled { cursor: default; }
+  h1, h2 { font-family: var(--font-sign); }
   table { font-variant-numeric: tabular-nums; }
 }
 
@@ -75,7 +81,7 @@ body {
     @apply w-8 px-0;
   }
   .field {
-    @apply h-8 rounded-md border border-[#b9c4bc] bg-white px-2.5 text-sm placeholder:text-muted;
+    @apply h-8 rounded-md border border-[#b5ac97] bg-white px-2.5 text-sm placeholder:text-muted;
   }
   textarea.field {
     @apply h-auto py-2;
@@ -85,7 +91,7 @@ body {
   }
   .panel {
     position: relative; /* keeps visually hidden labels inside the scroll area */
-    @apply rounded-lg border border-line bg-white;
+    @apply rounded-lg bg-white;
   }
   .th {
     @apply border-b border-line px-3 py-2 text-left text-xs font-medium text-muted;
@@ -94,12 +100,13 @@ body {
     white-space: nowrap;
     @apply border-b border-line px-3 py-2.5 align-top;
   }
+  tr:last-child > .td { @apply border-b-0; }
   kbd {
     @apply rounded-sm border border-line bg-ground px-1.5 py-0.5 font-sans text-xs text-ink;
   }
 }
 
-dialog::backdrop { background: rgb(16 40 28 / 0.35); }
+dialog::backdrop { background: rgb(34 38 31 / 0.4); }
 
 @keyframes blink { 50% { opacity: 0.25; } }
 .typing-dot { animation: blink 1.2s infinite ease-in-out; }

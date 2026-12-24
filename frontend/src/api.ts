@@ -54,6 +54,7 @@ export interface Ticket {
   routing: { by: string; considered: { staff_id: number; name: string; fits: boolean; why: string }[] } | null;
   sla: Sla;
   viewers: Viewer[];
+  incident?: { id: number; title: string; status: Incident["status"] } | null;
 }
 
 export type ConversationStatus = "bot_active" | "resolved" | "escalated" | "closed";
@@ -226,12 +227,77 @@ export interface Health {
   retrieval: string;
 }
 
-export interface KbArticle {
+export interface Article {
   id: string;
   source: string;
   title: string;
   text: string;
-  score?: number;
+  version: number;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+export interface ArticleVersion {
+  version: number;
+  source: string;
+  title: string;
+  text: string;
+  removed: number;
+  by: string;
+  at: string | null;
+  note: string;
+}
+
+export interface ArticleBody {
+  id: string | null;
+  source: string;
+  title: string;
+  text: string;
+  questions: string[];
+  version: number | null;
+  reason?: string;
+}
+
+export interface Check {
+  known: number;
+  passed: number;
+  broken: { question: string; before: string; after: string | null }[];
+  targets: { question: string; answered: boolean; article: string | null }[];
+}
+
+export interface Gap {
+  key: string;
+  question: string;
+  topic: string;
+  chats: number;
+  unsolved: number;
+  handed: number;
+  unhappy: number;
+  last_at: string;
+  article: { id: string; title: string } | null;
+  questions: string[];
+  conversations: string[];
+}
+
+export type GapDraft = Gap & {
+  draft: { id: string | null; source: string; title: string; text: string; version: number | null; author: string | null; replies: number };
+};
+
+export interface Incident {
+  id: number;
+  title: string;
+  status: "suggested" | "active" | "resolved";
+  topic: string | null;
+  expected: number | null;
+  reply: string;
+  resolution: string;
+  detected_at: string;
+  opened_at: string | null;
+  opened_by: string | null;
+  closed_at: string | null;
+  closed_by: string | null;
+  open_tickets: number;
+  chats: { id: string; customer_name: string; at: string; told: number; ticket_id: number | null; ticket_status: string | null; message: string }[];
 }
 
 export interface Session {
@@ -355,5 +421,23 @@ export const api = {
 
   report: (days: number) => get<Report>(`/api/report?days=${days}`),
   modelQuality: () => get<ModelQuality>("/api/model-quality"),
-  knowledgeBase: (q?: string) => get<KbArticle[]>(`/api/knowledge-base${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  knowledgeBase: (q?: string) => get<Article[]>(`/api/knowledge-base${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+
+  sections: () => get<string[]>("/api/knowledge-base/sections"),
+  checkArticle: (body: ArticleBody) => post<Check>("/api/articles/check", body),
+  publishArticle: (body: ArticleBody) => post<{ id: string; version: number; check: Check }>("/api/articles", body),
+  articleHistory: (id: string) => get<ArticleVersion[]>(`/api/articles/${encodeURIComponent(id)}/history`),
+  restoreArticle: (id: string, version: number, reason = "") => post(`/api/articles/${encodeURIComponent(id)}/restore`, { version, reason }),
+  removeArticle: (id: string, reason: string) => post(`/api/articles/${encodeURIComponent(id)}/remove`, { reason }),
+  gaps: () => get<Gap[]>("/api/gaps"),
+  gap: (key: string) => get<GapDraft>(`/api/gaps/${key}`),
+  dismissGap: (question: string, dismissed = true) => post("/api/gaps/dismiss", { question, dismissed }),
+
+  incidents: () => get<Incident[]>("/api/incidents"),
+  reportIncident: (title: string, reply: string) => post<Incident>("/api/incidents", { title, reply }),
+  openIncident: (id: number, title: string, reply: string) => post<Incident>(`/api/incidents/${id}/open`, { title, reply }),
+  editIncident: (id: number, reply: string) => request<Incident>(`/api/incidents/${id}`, "PATCH", { reply }),
+  dismissIncident: (id: number) => post(`/api/incidents/${id}/dismiss`),
+  resolveIncident: (id: number, message: string, close_tickets: boolean) =>
+    post<Incident>(`/api/incidents/${id}/resolve`, { message, close_tickets }),
 };

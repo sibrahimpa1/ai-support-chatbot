@@ -53,6 +53,8 @@ export function ago(iso: string): string {
   return `${Math.floor(minutes / 1440)}d`;
 }
 
+export const since = (iso: string) => (ago(iso) === "now" ? "just now" : `${ago(iso)} ago`);
+
 export const clock = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 export const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });

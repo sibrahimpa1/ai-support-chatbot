@@ -9,6 +9,7 @@ import ChatWidget from "./widget/ChatWidget";
 const Shell = lazy(() => import("./workspace/Shell"));
 const Inbox = lazy(() => import("./workspace/Inbox"));
 const Knowledge = lazy(() => import("./workspace/Knowledge"));
+const Incidents = lazy(() => import("./workspace/Incidents"));
 const Reports = lazy(() => import("./workspace/Reports"));
 const Settings = lazy(() => import("./workspace/Settings"));
 
@@ -27,6 +28,8 @@ createRoot(document.getElementById("root")!).render(
             <Route path="conversations" element={<Navigate to="../inbox" replace />} />
             <Route path="conversations/:conversationId" element={<Inbox />} />
             <Route path="knowledge" element={<Knowledge />} />
+            <Route path="knowledge/:view" element={<Knowledge />} />
+            <Route path="incidents" element={<Incidents />} />
             <Route path="reports" element={<Reports />} />
             <Route path="reports/:tab" element={<Reports />} />
             <Route path="settings" element={<Settings />} />

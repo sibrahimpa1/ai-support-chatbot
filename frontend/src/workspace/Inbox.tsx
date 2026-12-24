@@ -1,6 +1,6 @@
 import { PanelRight, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type Conversation, type Ticket } from "../api";
 import { ago, dueLabel, firstName, topic } from "../format";
 import { useSession } from "../session";
@@ -36,6 +36,8 @@ export default function Inbox() {
   const thread = useRef<ThreadHandle>(null);
 
   const { data: tickets, error, refresh } = usePolling(() => api.tickets(), 4000);
+  const { data: incidents } = usePolling(api.incidents, 15000);
+  const suggested = incidents?.find((i) => i.status === "suggested");
   const search = query.trim();
   const { data: chats } = usePolling(
     async () => (view === "bot" || search.length > 1 ? api.conversations(search, view === "bot" && !search ? "bot_active" : "") : null),
@@ -143,9 +145,9 @@ export default function Inbox() {
     <div className="flex h-full min-h-0">
       <section
         aria-label="Conversations"
-        className={`w-full shrink-0 flex-col border-r border-line bg-white md:flex md:w-80 ${chosen ? "hidden" : "flex"}`}
+        className={`w-full shrink-0 flex-col bg-ground md:flex md:w-80 ${chosen ? "hidden" : "flex"}`}
       >
-        <div className="space-y-2 px-3 pt-3">
+        <div className="space-y-2 px-3 pt-3 pb-2">
           <div className="relative">
             <Search size={14} className="absolute top-2 left-2.5 text-muted" />
             <input
@@ -177,15 +179,21 @@ export default function Inbox() {
           )}
         </div>
 
+        {suggested && !searching && (
+          <Link to="/dashboard/incidents" className="mx-2 mb-2 block rounded-md bg-soon-bg px-3 py-2 text-soon hover:underline">
+            <span className="font-semibold">{suggested.chats.length} chats, one problem</span>
+            <span className="block truncate">{suggested.title}</span>
+          </Link>
+        )}
         {picked.size > 0 && (
-          <div className="flex items-center gap-2 border-b border-line bg-tint px-3 py-2">
+          <div className="flex items-center gap-2 bg-tint px-3 py-2">
             <span className="mr-auto font-medium">{picked.size} selected</span>
             <AssignMenu label="Assign" onPick={(id) => id && bulk({ staff_id: id }, "assigned")} />
             <button className="btn" onClick={() => bulk({ status: "resolved" }, "resolved")}>Resolve</button>
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto pb-2 pl-2">
           {error && !tickets ? (
             <Failed error={error} retry={refresh} />
           ) : !tickets ? (
@@ -210,12 +218,12 @@ export default function Inbox() {
             </ul>
           )}
         </div>
-        <button className="hidden border-t border-line px-3 py-2 text-left text-xs text-muted hover:text-ink md:block" onClick={() => setShowKeys(true)}>
+        <button className="hidden px-3 py-2 text-left text-xs text-muted hover:text-ink md:block" onClick={() => setShowKeys(true)}>
           Keyboard shortcuts <kbd>?</kbd>
         </button>
       </section>
 
-      <section aria-label="Conversation" className={`min-w-0 flex-1 flex-col bg-ground md:flex ${chosen ? "flex" : "hidden"}`}>
+      <section aria-label="Conversation" className={`min-w-0 flex-1 flex-col bg-white md:flex ${chosen ? "flex" : "hidden"}`}>
         {openConversation ? (
           <Thread
             key={openConversation}
@@ -239,7 +247,7 @@ export default function Inbox() {
       </section>
 
       {current && (
-        <aside aria-label="Customer" className="hidden w-80 shrink-0 overflow-y-auto border-l border-line bg-white xl:block">
+        <aside aria-label="Customer" className="hidden w-80 shrink-0 overflow-y-auto bg-ground xl:block">
           <Details key={current.id} ticket={current} onChanged={refresh} />
         </aside>
       )}
@@ -281,15 +289,15 @@ function TicketRow({ ticket: t, active, picked, me, onOpen, onPick }: {
   }, [active]);
   const other = t.viewers.find((v) => v.staff_id !== me);
   return (
-    <li ref={ref} className={`group relative border-b border-line ${active ? "bg-tint" : "hover:bg-ground"}`}>
+    <li ref={ref} className={`group relative rounded-l-lg ${active ? "bg-white max-md:rounded-r-lg max-md:bg-transparent" : "hover:bg-tint/60"}`}>
       <input
         type="checkbox"
         checked={picked}
         onChange={onPick}
         aria-label={`Select ticket ${t.id}`}
-        className={`absolute top-3.5 left-3 z-10 h-4 w-4 accent-pine ${picked ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+        className={`absolute top-3 left-2 z-10 h-4 w-4 accent-pine ${picked ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
       />
-      <button onClick={onOpen} aria-current={active || undefined} className="block w-full py-2.5 pr-3 pl-9 text-left">
+      <button onClick={onOpen} aria-current={active || undefined} className="block w-full py-2.5 pr-3 pl-8 text-left">
         <span className="flex items-baseline gap-2">
           <span className="truncate font-semibold">{t.customer_name}</span>
           {(t.priority === "urgent" || t.priority === "high") && t.status !== "resolved" && (
@@ -304,8 +312,8 @@ function TicketRow({ ticket: t, active, picked, me, onOpen, onPick }: {
         </span>
         <span className="block truncate text-muted">{t.last_customer_message}</span>
         <span className="flex gap-1.5 text-xs text-muted">
-          <span>{topic(t.category)}</span>
-          <span className="ml-auto">
+          <span className="truncate">{t.incident ? t.incident.title : topic(t.category)}</span>
+          <span className="ml-auto shrink-0">
             {other ? <span className="font-medium text-soon">{firstName(other.name)} {other.typing ? "is typing" : "is here"}</span> : t.assignee ? firstName(t.assignee) : "Unassigned"}
           </span>
         </span>
@@ -322,7 +330,7 @@ function ChatRows({ chats, active, onOpen }: { chats: Conversation[] | null; act
   return (
     <ul>
       {chats.map((c) => (
-        <li key={c.id} className={`border-b border-line ${c.id === active ? "bg-tint" : "hover:bg-ground"}`}>
+        <li key={c.id} className={`rounded-l-lg ${c.id === active ? "bg-white" : "hover:bg-tint/60"}`}>
           <button onClick={() => onOpen(c)} aria-current={c.id === active || undefined} className="block w-full px-3 py-2.5 text-left">
             <span className="flex items-baseline justify-between gap-2">
               <span className="truncate font-semibold">{c.customer_name}</span>

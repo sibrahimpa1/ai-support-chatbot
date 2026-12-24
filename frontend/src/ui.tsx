@@ -10,7 +10,7 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number, deps: 
   const [error, setError] = useState<string | null>(null);
   const turn = useRef(0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const run = useCallback(load, deps);
+  const run = useCallback(() => load(), deps);
 
   const refresh = useCallback(async () => {
     const mine = ++turn.current;
@@ -61,7 +61,7 @@ export function Toasts({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={show}>
       {children}
-      <div role="status" className="pointer-events-none fixed inset-x-0 top-14 z-50 flex flex-col items-center gap-2 px-4">
+      <div role="status" className="pointer-events-none fixed inset-x-0 top-4 z-50 flex flex-col items-center gap-2 px-4">
         {toasts.map((t) => (
           <div
             key={t.id}
@@ -147,7 +147,7 @@ export function Popover({ button, label, className, align = "right", children }:
   button: ReactNode;
   label?: string;
   className?: string;
-  align?: "left" | "right";
+  align?: "left" | "right" | "rail";
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -170,7 +170,7 @@ export function Popover({ button, label, className, align = "right", children }:
         {button}
       </button>
       {open && (
-        <div data-panel className={`rise absolute z-40 mt-1 min-w-52 rounded-lg border border-line bg-white p-1 text-ink shadow-lg ${align === "right" ? "right-0" : "left-0"}`}>
+        <div data-panel className={`rise absolute z-40 min-w-52 rounded-lg border border-line bg-white p-1 text-ink shadow-lg ${align === "rail" ? "right-0 bottom-full mb-2 md:right-auto md:bottom-0 md:left-full md:mb-0 md:ml-3" : align === "right" ? "right-0 mt-1" : "left-0 mt-1"}`}>
           {children(close)}
         </div>
       )}
@@ -195,17 +195,17 @@ export function Tabs<T extends string>({ value, onChange, items, label }: {
   label: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className="flex gap-4 overflow-x-auto border-b border-line">
+    <div role="tablist" aria-label={label} className="-mx-1 flex gap-1 overflow-x-auto px-1 py-0.5">
       {items.map((t) => (
         <button
           key={t.id}
           role="tab"
           aria-selected={value === t.id}
           onClick={() => onChange(t.id)}
-          className={`-mb-px border-b-2 pt-1 pb-2 text-sm whitespace-nowrap ${value === t.id ? "border-pine font-semibold" : "border-transparent text-muted hover:text-ink"}`}
+          className={`rounded-md px-2 py-1 text-sm whitespace-nowrap ${value === t.id ? "bg-tint font-semibold text-ink" : "text-muted hover:text-ink"}`}
         >
           {t.label}
-          {t.count != null && <span className="ml-1.5 tabular-nums text-muted">{t.count}</span>}
+          {t.count != null && <span className="ml-1 font-normal tabular-nums text-muted">{t.count}</span>}
         </button>
       ))}
     </div>

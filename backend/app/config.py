@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     model_cache_dir: Path = BASE_DIR / ".cache" / "models"
     nlu_train_file: Path = BASE_DIR / "data" / "nlu" / "train.jsonl"
     needs_action_file: Path = BASE_DIR / "data" / "nlu" / "needs_action.jsonl"
+    # Questions every knowledge base change is checked against before it goes live.
+    regression_file: Path = BASE_DIR / "eval" / "dev.jsonl"
     # Tuned on eval/dev.jsonl with `python -m eval.tune` (never on the test set).
     action_threshold: float = 0.5
     bm25_weight: float = 0.0  # weight of the BM25 ranking inside the hybrid fusion

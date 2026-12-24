@@ -65,6 +65,15 @@ def test_codes_expire_after_five_guesses_and_work_once(client, visitor):
     assert late.status_code == 422 and visitor.get("orders").status_code == 403
 
 
+def test_codes_expire_with_time(client, visitor):
+    visitor.say("Hi")
+    v = visitor.post("verify", {"order_id": "FW-10235", "email": "sam@example.com"}).json()
+    issued = utcnow() - timedelta(minutes=v["expires_minutes"] + 1)
+    client.app.state.store.execute("UPDATE verifications SET created_at = ?", (iso(issued),))
+    late = visitor.post("verify/confirm", {"verification_id": v["verification_id"], "code": v["demo_code"]})
+    assert late.status_code == 422 and visitor.get("orders").status_code == 403
+
+
 def test_a_code_cannot_be_used_from_another_chat(client, visitor):
     from tests.conftest import Customer
     visitor.say("Hi")

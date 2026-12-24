@@ -78,7 +78,11 @@ class MockProvider:
                 confidence=0.8,
             )
 
-        if not request.context or (nlu.intent == "other" and nlu.source == "ml"):
+        best = request.context[0] if request.context else None
+        off_topic = nlu.intent == "other" and nlu.source == "ml"
+        # The classifier knows only the topics it was trained on. An article that is a close
+        # match says more: it may have been published this morning.
+        if best is None or off_topic and (best.similarity or 0) < 0.75:
             return GenerationResult(
                 answer="I'm not sure I have the right answer for that.",
                 intent=nlu.intent,
@@ -87,7 +91,6 @@ class MockProvider:
                 escalation_reason="No matching knowledge base article",
             )
 
-        best = request.context[0]
         query_terms = set(tokenize(request.message))
         ranked = sorted(
             enumerate(_sentences(best.chunk.text)),

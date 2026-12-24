@@ -16,14 +16,17 @@ from app.actions import Actions
 from app.auth import Accounts
 from app.config import Settings
 from app.embeddings import load_embedder
+from app.incidents import Incidents
 from app.intent_model import ActionDetector, IntentClassifier, load_examples
 from app.intents import INTENTS, NLUResult, _analyze_rules, analyze
+from app.knowledge import Knowledge
 from app.knowledge_base import HybridRetriever, Retriever, load_chunks, tokenize
 from app.orders import OrderBook, for_chat
 from app.providers import GenerationRequest, GenerationResult, LLMProvider
 from app.providers.anthropic_provider import ProviderError
 from app.providers.mock import MockProvider
 from app.routing import Router
+from app.similarity import Similarity
 from app.store import Store
 
 log = logging.getLogger(__name__)
@@ -144,9 +147,30 @@ class SupportEngine:
         self.accounts = Accounts(store)
         self.router = Router(store, self.accounts)
         self.actions = Actions(store, self.orders, demo=settings.demo_mode)
+        self.similarity = Similarity(getattr(self.retriever, "embedder", None))
+        self.incidents = Incidents(store, self.similarity)
+        self._intents: dict[str, str] = {}
+        self.knowledge = Knowledge(store, self.retriever, self.similarity, settings.regression_file,
+                                   self._build_retriever, self._find_article, self._use_retriever)
 
         # Messages of one conversation are answered one at a time, in order.
         self._turns = [threading.Lock() for _ in range(64)]
+
+    def _build_retriever(self, chunks: list[Any]):
+        if self.similarity.embedder is None:
+            return Retriever(chunks)
+        return HybridRetriever(chunks, self.similarity.embedder, bm25_weight=self.settings.bm25_weight,
+                               embed=self.similarity.vectors)
+
+    def _use_retriever(self, retriever) -> None:
+        self.retriever = retriever
+
+    def _find_article(self, retriever, question: str):
+        """The section the bot would answer from, found the way a live chat finds it."""
+        if question not in self._intents:
+            self._intents[question] = analyze(question, self.classifier, self.action_detector).intent
+        found = retriever.search(question, 1, INTENT_SOURCES.get(self._intents[question], ()))
+        return found[0] if found else None
 
     # Public API -------------------------------------------------------------
 
@@ -184,6 +208,13 @@ class SupportEngine:
 
         started = time.perf_counter()
         nlu = analyze(text, self.classifier, self.action_detector)
+        if not nlu.wants_human and nlu.intent not in SMALL_TALK:
+            with self.store.tx():
+                known_problem = self.incidents.holding_reply(conv_id, text)
+                if known_problem:
+                    bot_msg = self.store.add_message(conv_id, "assistant", known_problem, intent=nlu.intent)
+                    self.store.update_conversation(conv_id, intent=conv["intent"] or nlu.intent)
+                    return self._response(conv_id, bot_msg, user_msg, escalated=False, provider="incident")
         email = self.actions.verified_email(conv)
         request = self._request(text, history, nlu, email)
         context, orders = request.context, request.orders
@@ -341,10 +372,11 @@ class SupportEngine:
         if len(tokenize(text)) < 3:
             prev = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
             query = f"{prev} {text}"
-        results = self.retriever.search(query, self.settings.retrieval_top_k, boost)
+        retriever = self.retriever  # a publish may swap it at any moment
+        results = retriever.search(query, self.settings.retrieval_top_k, boost)
         if not results:
             return []
-        if isinstance(self.retriever, HybridRetriever):
+        if isinstance(retriever, HybridRetriever):
             # Keep the top hit plus any other section that is clearly on-topic.
             return [r for i, r in enumerate(results) if i == 0 or (r.similarity or 0) >= 0.62]
         best = results[0].score

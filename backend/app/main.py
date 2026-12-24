@@ -16,8 +16,9 @@ from app import sla
 from app.actions import ActionError
 from app.auth import COOKIE, SESSION_HOURS, Accounts
 from app.config import BASE_DIR, Settings, get_settings
-from app.engine import SupportEngine
+from app.engine import INTENT_SOURCES, SupportEngine
 from app.intents import INTENTS, extract_order_ids
+from app.knowledge import Change, PublishBlocked
 from app.policy import KINDS, REFUND_REASONS, Limits
 from app.providers import build_provider
 from app.reports import report
@@ -143,6 +144,47 @@ class LimitsUpdate(BaseModel):
     claim_days_rewards: int = Field(ge=0, le=365)
 
 
+class ArticleDraft(BaseModel):
+    id: str | None = Field(default=None, max_length=80)
+    source: Line
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=120)]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=20, max_length=3000)]
+    questions: list[Annotated[str, StringConstraints(max_length=500)]] = Field(default=[], max_length=10)
+    version: int | None = None
+    reason: str = Field(default="", max_length=300)
+
+    def change(self) -> Change:
+        return Change(self.id, self.source, self.title, self.text)
+
+
+class Restore(BaseModel):
+    version: int
+    reason: str = Field(default="", max_length=300)
+
+
+class Reason(BaseModel):
+    reason: str = Field(default="", max_length=300)
+
+
+class GapDismissal(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    dismissed: bool = True
+
+
+class IncidentText(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=80)]
+    reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
+
+
+class IncidentReply(BaseModel):
+    reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
+
+
+class IncidentEnd(BaseModel):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
+    close_tickets: bool = False
+
+
 class SignIn(BaseModel):
     email: str = Field(max_length=120)
     password: str = Field(max_length=200)
@@ -190,6 +232,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(ActionError)
     async def refused(_: Request, exc: ActionError):
         return JSONResponse({"detail": str(exc)}, 422)
+
+    @app.exception_handler(PublishBlocked)
+    async def blocked(_: Request, exc: PublishBlocked):
+        return JSONResponse({"detail": str(exc)}, 409)
+
+    @app.exception_handler(LookupError)
+    async def missing(_: Request, exc: LookupError):
+        if type(exc) is not LookupError:  # a KeyError or IndexError is a bug, not a 404
+            raise exc
+        return JSONResponse({"detail": str(exc)}, 404)
 
     # Dependencies -----------------------------------------------------------
 
@@ -443,7 +495,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def tickets(_: Staff, status: str | None = None):
         """Open work first, the reply due soonest at the top."""
         viewers = engine().router.present()
-        rows = [ticket_view(t, viewers) for t in store().list_tickets(status)]
+        engine().incidents.scan()
+        known = engine().incidents.by_chat()
+        rows = [ticket_view(t, viewers) | {"incident": known.get(t["conversation_id"])}
+                for t in store().list_tickets(status)]
         return sorted(rows, key=lambda t: (
             t["status"] == "resolved", t["sla"]["phase"] == "resolve",
             t["sla"]["due_at"] if t["status"] != "resolved" else "",
@@ -670,12 +725,94 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/knowledge-base")
     def knowledge_base(_: Staff, q: str | None = Query(None, max_length=500)):
         if q:
-            return [
-                {"id": r.chunk.id, "source": r.chunk.source, "title": r.chunk.title,
-                 "text": r.chunk.text, "score": round(r.score, 2)}
-                for r in engine().retriever.search(q, 8)
-            ]
-        return [c.__dict__ for c in engine().retriever.chunks]
+            articles = {a["id"]: a for a in engine().knowledge.articles()}
+            return [articles[r.chunk.id] | {"score": round(r.score, 2)}
+                    for r in engine().retriever.search(q, 8) if r.chunk.id in articles]
+        return engine().knowledge.articles()
+
+    # Knowledge loop -----------------------------------------------------------
+
+    def valid(body: ArticleDraft) -> ArticleDraft:
+        if body.source not in engine().knowledge.sections():
+            raise HTTPException(422, "Unknown section")
+        return body
+
+    @app.get("/api/knowledge-base/sections")
+    def sections(_: Staff):
+        return list(engine().knowledge.sections())
+
+    @app.post("/api/articles/check")
+    def check_article(body: ArticleDraft, member: Staff):
+        limit(f"check:{member['id']}", 60, 300)
+        return engine().knowledge.check(valid(body).change(), body.questions)
+
+    @app.post("/api/articles")
+    def publish_article(body: ArticleDraft, member: Staff):
+        return engine().knowledge.publish(valid(body).change(), member, body.questions, body.version, body.reason)
+
+    @app.get("/api/articles/{article_id}/history")
+    def article_history(article_id: str, _: Staff):
+        return engine().knowledge.history(article_id)
+
+    @app.post("/api/articles/{article_id}/restore")
+    def restore_article(article_id: str, body: Restore, member: Staff):
+        return engine().knowledge.restore(article_id, body.version, member, body.reason)
+
+    @app.post("/api/articles/{article_id}/remove")
+    def remove_article(article_id: str, body: Reason, member: Lead):
+        return engine().knowledge.remove(article_id, member, body.reason)
+
+    @app.get("/api/gaps")
+    def gaps(_: Staff):
+        return engine().knowledge.gaps()
+
+    @app.get("/api/gaps/{key}")
+    def gap(key: str, _: Staff):
+        found = engine().knowledge.draft(key, {k: v[0] for k, v in INTENT_SOURCES.items()})
+        if found is None:
+            raise HTTPException(404, "This gap is closed")
+        return found
+
+    @app.post("/api/gaps/dismiss")
+    def dismiss_gap(body: GapDismissal, member: Staff):
+        if body.dismissed:
+            engine().knowledge.dismiss(body.question, member["name"])
+        else:
+            engine().knowledge.undismiss(body.question)
+        return {"ok": True}
+
+    # Incidents ------------------------------------------------------------------
+
+    @app.get("/api/incidents")
+    def incidents(_: Staff):
+        engine().incidents.scan()
+        return engine().incidents.all()
+
+    @app.post("/api/incidents")
+    def report_incident(body: IncidentText, member: Lead):
+        return engine().incidents.report(body.title, body.reply, member["name"])
+
+    @app.post("/api/incidents/{incident_id}/open")
+    def open_incident(incident_id: int, body: IncidentText, member: Lead):
+        return engine().incidents.open(incident_id, body.title, body.reply, member["name"])
+
+    @app.patch("/api/incidents/{incident_id}")
+    def edit_incident(incident_id: int, body: IncidentReply, member: Lead):
+        return engine().incidents.edit(incident_id, body.reply, member["name"])
+
+    @app.post("/api/incidents/{incident_id}/dismiss")
+    def dismiss_incident(incident_id: int, member: Lead):
+        engine().incidents.dismiss(incident_id, member["name"])
+        return {"ok": True}
+
+    @app.post("/api/incidents/{incident_id}/resolve")
+    def resolve_incident(incident_id: int, body: IncidentEnd, member: Lead):
+        with store().tx():
+            view, open_tickets = engine().incidents.resolve(incident_id, body.message, member["name"])
+            for ticket_id in open_tickets if body.close_tickets else []:
+                set_ticket(ticket_id, {"status": "resolved"}, member)
+            engine().router.drain()
+        return engine().incidents.view(engine().incidents.get(incident_id)) if body.close_tickets else view
 
     # Built frontend (docker / production): serve the SPA from the same origin.
     if FRONTEND_DIST.exists():

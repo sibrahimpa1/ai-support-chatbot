@@ -151,14 +151,16 @@ class HybridRetriever:
     """
 
     def __init__(self, chunks: list[Chunk], embedder: "Embedder", rrf_k: int = 60,
-                 min_similarity: float = 0.55, bm25_weight: float = 1.0):
+                 min_similarity: float = 0.55, bm25_weight: float = 1.0, embed=None,
+                 clear_lead: float = 0.06):
+        self.clear_lead = clear_lead
         self.chunks = chunks
         self.bm25_weight = bm25_weight
         self.bm25 = Retriever(chunks)
         self.embedder = embedder
         self.rrf_k = rrf_k
         self.min_similarity = min_similarity
-        self._vectors = embedder.embed([f"{c.title}. {c.text}" for c in chunks])
+        self._vectors = (embed or embedder.embed)([f"{c.title}. {c.text}" for c in chunks])
 
     def similarities(self, query: str):
         return self._vectors @ self.embedder.embed_one(query)
@@ -185,7 +187,12 @@ class HybridRetriever:
         for i in fused:
             if self.chunks[i].id.split("#")[0] in boost_sources:
                 fused[i] *= 1.15
-        ranked = sorted(fused.items(), key=lambda kv: kv[1], reverse=True)[:top_k]
+        ranked = sorted(fused.items(), key=lambda kv: kv[1], reverse=True)
+        # The topic boost settles close calls. It must not bury a section that is clearly nearer.
+        nearest = dense_order[0] if dense_order else None
+        if ranked and nearest is not None and sims[nearest] - sims[ranked[0][0]] >= self.clear_lead:
+            ranked.sort(key=lambda kv: kv[0] != nearest)
+        ranked = ranked[:top_k]
         return [SearchResult(self.chunks[i], score, float(sims[i])) for i, score in ranked]
 
     def coverage(self, query: str, result: SearchResult) -> float:

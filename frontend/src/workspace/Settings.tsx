@@ -224,6 +224,7 @@ const VERBS: Record<string, string> = {
   "article.removed": "removed",
   "gap.dismissed": "dismissed gap",
   "incident.opened": "opened incident",
+  "incident.edited": "changed the reply for",
   "incident.dismissed": "dismissed incident",
   "incident.resolved": "resolved incident",
 };

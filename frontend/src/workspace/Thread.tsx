@@ -72,7 +72,7 @@ const Thread = forwardRef<ThreadHandle, Props>(function Thread({ conversationId,
           <ArrowLeft size={16} />
         </button>
         <div className="mr-auto min-w-0">
-          <h1 className="truncate text-base leading-5 font-semibold">{data.customer_name}</h1>
+          <h1 className="truncate text-lg leading-6 font-semibold">{data.customer_name}</h1>
           <p className="truncate text-xs text-muted">{ticket ? `#${ticket.id} · ${ticket.reason.split(/ \(| \//)[0]}` : topic(data.intent)}</p>
         </div>
         {ticket ? (
@@ -146,8 +146,8 @@ function Bubble({ message: m, customer }: { message: Message; customer: string }
   const mine = m.role !== "user";
   const who = m.role === "user" ? firstName(customer) : m.role === "assistant" ? "Fern" : m.author ? firstName(m.author) : "Agent";
   const look = {
-    user: "bg-white border-line",
-    assistant: "bg-tint border-tint",
+    user: "bg-ground border-ground",
+    assistant: "bg-fern border-fern",
     agent: "bg-pine border-pine text-white",
     note: "bg-soon-bg border-[#ecdcb4]",
   }[m.role];
@@ -245,7 +245,7 @@ const Composer = forwardRef<ThreadHandle, {
           </p>
         )}
         {problem && <p role="alert" className="mb-2 rounded-md bg-late-bg px-3 py-1.5 text-late">{problem}</p>}
-        <div className={`rounded-lg border has-[textarea:focus]:border-pine has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-pine ${mode === "note" ? "border-[#e0cc98] bg-soon-bg" : "border-[#b9c4bc] bg-white"}`}>
+        <div className={`rounded-lg border has-[textarea:focus]:border-pine has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-pine ${mode === "note" ? "border-[#e0cc98] bg-soon-bg" : "border-[#b5ac97] bg-white"}`}>
           <textarea
             ref={box}
             value={text}
