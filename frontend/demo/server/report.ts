@@ -1,5 +1,6 @@
 /** Numbers for the lead (reports.py): which topics the bot solves, and where replies are late. */
 import { DAY, iso, minutesBetween, parse, REPLY } from "./clock";
+import { kept } from "./promises";
 import { round } from "./python";
 import type { Conversation, Store, TicketRow } from "./store";
 
@@ -65,6 +66,7 @@ export function report(store: Store, days: number) {
       const waits = v.flatMap((t) => t.minutes ?? []);
       return { name, tickets: v.length, first_reply: waits.length ? round(median(waits)) : null, on_time: share(v.filter((t) => t.onTime).length, v.length) };
     }).sort((a, b) => b.tickets - a.tickets),
+    promises: { now: kept(store, start, now), before: kept(store, now - 2 * days * DAY, start) },
     refunds: { n: refunds.length, total: refunds.reduce((a, r) => a + r.amount, 0), automatic: refunds.filter((r) => r.decided_by === "policy").length },
   };
 }

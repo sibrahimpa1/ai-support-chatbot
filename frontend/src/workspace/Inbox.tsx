@@ -1,4 +1,4 @@
-import { CircleCheck, Keyboard, MessagesSquare, PanelRight, TriangleAlert, UserPlus } from "lucide-react";
+import { CalendarClock, CircleCheck, Keyboard, MessagesSquare, PanelRight, TriangleAlert, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type Conversation, type Ticket } from "../api";
@@ -306,7 +306,7 @@ function TicketRow({ ticket: t, active, picked, me, onOpen, onPick }: {
               <span className={`h-2 w-2 shrink-0 rounded-full ${t.priority === "urgent" ? "bg-bad" : "bg-[#e0912b]"}`} title={t.priority === "urgent" ? "Urgent" : "High priority"}><span className="sr-only">{t.priority}</span></span>
             )}
             {t.status === "resolved" ? <span className="text-xs text-muted tabular-nums">{ago(t.resolved_at!)}</span> : (
-              <span className={`badge tabular-nums ${{ late: "badge-bad", soon: "badge-warn", calm: "" }[due.tone]}`} title={t.sla.paused ? "The clock is stopped outside opening hours" : undefined}>{due.text}</span>
+              <span className={`badge tabular-nums ${{ late: "badge-bad", soon: "badge-warn", calm: "" }[due.tone]}`} title={t.sla.phase === "promise" ? `Promised ${t.promise!.label}` : t.sla.paused ? "The clock is stopped outside opening hours" : undefined}>{t.sla.phase === "promise" && <CalendarClock size={13} role="img" aria-label="Promise" />}{due.text}</span>
             )}
           </span>
           <span className="mt-0.5 block truncate text-muted">{t.last_customer_message}</span>

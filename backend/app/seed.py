@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from app import sla
 from app.auth import Accounts
+from app.promises import Promises
 from app.store import Store, iso, utcnow
 
 if TYPE_CHECKING:
@@ -53,6 +54,7 @@ class Topic:
     priority: str = "normal"
     agent: tuple[str, ...] = ()  # what the team answered
     unhappy: float = 0.08  # share of thumbs down among the ratings
+    promise: str | None = None  # what the team says before looking into it
 
 
 HISTORY = [
@@ -80,10 +82,12 @@ HISTORY = [
     # Handed to people.
     Topic("billing", 6, ("I was charged twice for the same order", "there are two charges from you on my card"),
           "I've passed this to a billing specialist.", "Needs manual action (damage, billing error or claim)", "high",
-          ("I can see the second charge and have refunded it. It shows up in 3-5 business days.",)),
+          ("I can see the second charge and have refunded it. It shows up in 3-5 business days.",),
+          promise="I'm checking this with our payment provider. I'll get back to you within the hour."),
     Topic("human_handoff", 7, ("Can I talk to a real person please?", "agent please"),
           "Of course. I've connected you with our support team.", "Customer requested a human agent", "normal",
-          ("Hi, I'm here now. What can I do for you?",)),
+          ("Hi, I'm here now. What can I do for you?",),
+          promise="Let me look into that. I'll have an answer for you within the hour."),
     Topic("complaint", 4, ("This is the second time my package arrived damaged. Unacceptable!",
           "Three weeks and still no refund, this is ridiculous"),
           "I'm really sorry about this experience.", "Frustrated customer / complaint", "high",
@@ -163,6 +167,10 @@ QUEUE = [
           ("user", "I did that, now the points are gone. I need a person"),
           ("assistant", "Of course. I've connected you with our support team."),
           ("agent", "Hi Elliot, I found the old account. I'm merging both now, your 640 points will be back within the hour."))),
+    Live("Wren Castillo", 300, "shipping", "normal", "Customer requested a human agent",
+         (("user", "My parcel to Boulder has not moved for four days. Can a person check?"),
+          ("assistant", "Of course. I've connected you with our support team."),
+          ("agent", "Hi Wren, that is too long. I'll ask the carrier and get back to you within the hour."))),
     Live("Lucia Ferri", 58, "shipping", "low", "Low confidence (0.33)",
          (("user", "Can you deliver to a hostel in Banff if I arrive before the parcel?"),
           ("assistant", "I'm not fully sure, so I've passed it to our support team."))),
@@ -178,7 +186,7 @@ def seed_demo_data(engine: "SupportEngine", conversations: int = 380, days: int 
     if engine.store.count_conversations() > 0:
         return 0
     with engine.store.tx():
-        created = _history(engine.store, random.Random(seed), conversations, days)
+        created = _history(engine.store, engine.promises, random.Random(seed), conversations, days)
         created += _queue(engine)
         created += _spike(engine, random.Random(seed + 1))
     return created
@@ -188,7 +196,7 @@ def _email(name: str) -> str:
     return name.split()[0].lower() + "@example.com"
 
 
-def _history(store: Store, rng: random.Random, conversations: int, days: int) -> int:
+def _history(store: Store, promises: Promises, rng: random.Random, conversations: int, days: int) -> int:
     now = utcnow()
     staff = store.query("SELECT id, name, skills FROM staff")
     starts = []
@@ -225,7 +233,14 @@ def _history(store: Store, rng: random.Random, conversations: int, days: int) ->
         replied = sla.add_minutes(bot_at, target * rng.triangular(0.05, 1.25, 0.35))
         resolved = min(sla.add_minutes(replied, rng.uniform(5, 90)), now - timedelta(minutes=5))
         replied = min(replied, resolved)
-        store.add_message(conv, "agent", rng.choice(topic.agent), author=agent["name"], at=replied)
+        answer = rng.choice(topic.agent)
+        if topic.promise and resolved - replied > timedelta(minutes=5):
+            made = store.add_message(conv, "agent", topic.promise, author=agent["name"], at=replied)
+            promises.replied(ticket["id"], made, None, True)
+            made = store.add_message(conv, "agent", answer, author=agent["name"], at=resolved)
+            promises.replied(ticket["id"], made, True, False)
+        else:
+            store.add_message(conv, "agent", answer, author=agent["name"], at=replied)
         store.update_ticket(ticket["id"], status="resolved", assignee=agent["name"], assignee_id=agent["id"],
                             first_agent_reply_at=iso(replied), resolved_at=iso(resolved))
         store.update_conversation(conv, at=resolved, intent=topic.intent, status="closed",
@@ -236,15 +251,16 @@ def _history(store: Store, rng: random.Random, conversations: int, days: int) ->
 def _turns(store: Store, conv: str, turns: tuple[tuple[str, str], ...], start: datetime, end: datetime,
            intent: str, author: str = "") -> dict[str, Any]:
     """Spread the messages between start and end."""
-    first_agent = None
+    first_agent = last_agent = None
     for i, (role, text) in enumerate(turns):
         at = start + timedelta(seconds=2 * i) if i < 2 else start + (end - start) * (i / len(turns))
-        store.add_message(conv, role, text, at=at, author=author if role == "agent" else None,
-                          intent=intent if role == "assistant" else None,
-                          confidence=round(0.34 + len(text) % 50 / 100, 2) if role == "assistant" else None,
-                          response_ms=900 if role == "assistant" else None)
+        message = store.add_message(conv, role, text, at=at, author=author if role == "agent" else None,
+                                    intent=intent if role == "assistant" else None,
+                                    confidence=round(0.34 + len(text) % 50 / 100, 2) if role == "assistant" else None,
+                                    response_ms=900 if role == "assistant" else None)
         first_agent = first_agent or (at if role == "agent" else None)
-    return {"first_agent": first_agent}
+        last_agent = message if role == "agent" else last_agent
+    return {"first_agent": first_agent, "last_agent": last_agent}
 
 
 def _queue(engine: "SupportEngine") -> int:
@@ -262,6 +278,7 @@ def _queue(engine: "SupportEngine") -> int:
         done = _turns(store, conv, item.turns, start, now, item.category, owner)
         if done["first_agent"]:
             store.update_ticket(ticket["id"], status="in_progress", first_agent_reply_at=iso(done["first_agent"]))
+            engine.promises.replied(ticket["id"], done["last_agent"], None, True)
         if item.order:
             quote = engine.actions.quote(store.get_conversation(conv), item.order, "refund",
                                          {"reason": "damaged", "items": [0]})

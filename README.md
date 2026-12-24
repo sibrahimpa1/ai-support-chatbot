@@ -37,6 +37,10 @@ For answers written by Claude, copy `.env.example` to `.env` and set `ANTHROPIC_
 
 **Routing by skill, load and reply time.** A ticket goes to the least busy person who knows the topic, and the ticket shows why. Reply targets count opening hours and holidays only. Agents see when someone else is reading or typing, and a reply written against an outdated conversation is stopped before it is sent.
 
+**Promises are kept.** When an agent writes "I'll get back to you tomorrow by 3 pm", the time is read from the sentence and shown before sending, with a warning if the shop is closed then. The ticket stays in the queue with that deadline, the customer sees it in the chat, and the report shows how many promises were kept on time. The next reply keeps the promise, unless it follows within ten minutes or the agent says otherwise.
+
+![The promised time, read from a reply before it is sent](docs/screenshots/promise.png)
+
 **Incidents.** When far more customers than usual report the same thing, the lead gets one suggestion with all of their chats. One decision answers everyone, new customers with that problem get the holding reply, and resolving it writes to all of them again.
 
 ![A spike of failed payments](docs/screenshots/incident.png)
@@ -63,7 +67,7 @@ flowchart LR
     A -- replies --> K[Gaps and drafts] -- checked --> R
 ```
 
-- **The model writes, code decides.** Claude returns an answer and its confidence as structured output. Whether to escalate, refund, route or publish is ordinary code with tests: [`policy.py`](backend/app/policy.py), [`routing.py`](backend/app/routing.py), [`incidents.py`](backend/app/incidents.py), [`knowledge.py`](backend/app/knowledge.py).
+- **The model writes, code decides.** Claude returns an answer and its confidence as structured output. Whether to escalate, refund, route or publish is ordinary code with tests: [`policy.py`](backend/app/policy.py), [`routing.py`](backend/app/routing.py), [`incidents.py`](backend/app/incidents.py), [`promises.py`](backend/app/promises.py), [`knowledge.py`](backend/app/knowledge.py).
 - **Spikes are measured against history.** Recent questions are clustered by meaning, and a group counts as an incident only if a Poisson model of the last two weeks makes it very unlikely to be chance.
 - **Local embeddings.** `bge-small-en-v1.5` runs on the CPU for intents, search and clustering. If it cannot load, keyword methods take over.
 - **SQLite with explicit transactions.** Every check and the write that depends on it happen together, and tickets, orders and articles carry versions, so two people cannot overwrite each other.
@@ -108,6 +112,8 @@ Measured on held-out messages, and CI fails if it drops. Full report: [`results.
 - Orders, payments and email are simulated. Codes and confirmations go to an outbox table, not to a mail server.
 - One process and one SQLite file. The widget and inbox poll instead of using a socket.
 - The assistant hands over more often than it has to. "How do I get my money back?" is answered and still opens a ticket.
+- Promises are found with fixed patterns in English sentences such as "we'll call you on Friday". Unusual wording is missed, and a time counts as the shop's local time.
+- Someone who knows both an order number and its email address can use up the five codes an order gets per hour.
 - English only. The classifier is trained on a small set written for this store.
 - The intent model does not learn from new articles. Only the search does.
 

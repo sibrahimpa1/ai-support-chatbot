@@ -23,6 +23,7 @@ from app.intents import INTENTS, NLUResult, _analyze_rules, analyze
 from app.knowledge import Knowledge
 from app.knowledge_base import HybridRetriever, Retriever, load_chunks, tokenize
 from app.orders import OrderBook, for_chat
+from app.promises import Promises
 from app.providers import GenerationRequest, GenerationResult, LLMProvider
 from app.providers.anthropic_provider import ProviderError
 from app.providers.mock import MockProvider
@@ -152,6 +153,7 @@ class SupportEngine:
         self.accounts = Accounts(store)
         self.router = Router(store, self.accounts)
         self.actions = Actions(store, self.orders, demo=settings.demo_mode)
+        self.promises = Promises(store)
         self.similarity = Similarity(getattr(self.retriever, "embedder", None))
         self.incidents = Incidents(store, self.similarity)
         self._intents: dict[str, str] = {}

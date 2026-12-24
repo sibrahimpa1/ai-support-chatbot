@@ -62,6 +62,17 @@ CREATE TABLE IF NOT EXISTS tickets (
     routing TEXT,
     version INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS promises (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    message_id INTEGER NOT NULL REFERENCES messages(id),
+    by TEXT NOT NULL,
+    text TEXT NOT NULL,
+    made_at TEXT NOT NULL,
+    due_at TEXT NOT NULL,
+    closed_at TEXT,                              -- NULL while the customer is still waiting for it
+    how TEXT                                     -- reply | done | resolved | moved (a newer one replaced it)
+);
 CREATE TABLE IF NOT EXISTS staff (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -94,6 +105,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client
     ON messages(conversation_id, client_id) WHERE client_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_sent ON messages(client_id) WHERE client_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tickets_conv ON tickets(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_promises_ticket ON promises(ticket_id, closed_at);
 CREATE INDEX IF NOT EXISTS idx_conversations_created ON conversations(created_at);
 """
 
@@ -314,7 +326,8 @@ class Store:
         "   AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_customer_message,"
         " (SELECT MIN(created_at) FROM messages m WHERE m.conversation_id = t.conversation_id"
         "   AND m.role = 'user' AND m.id > COALESCE((SELECT MAX(id) FROM messages a"
-        "   WHERE a.conversation_id = t.conversation_id AND a.role = 'agent'), 0)) AS waiting_since"
+        "   WHERE a.conversation_id = t.conversation_id AND a.role = 'agent'), 0)) AS waiting_since,"
+        " (SELECT due_at FROM promises p WHERE p.ticket_id = t.id AND p.closed_at IS NULL) AS promise_due"
         " FROM tickets t JOIN conversations c ON c.id = t.conversation_id"
     )
 

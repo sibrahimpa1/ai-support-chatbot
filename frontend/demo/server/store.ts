@@ -22,7 +22,7 @@ export interface TicketRow {
 }
 export interface Ticket extends TicketRow {
   customer_name: string; customer_email: string | null; verified_email: string | null;
-  last_message_id: number | null; last_customer_message: string | null; waiting_since: string | null;
+  last_message_id: number | null; last_customer_message: string | null; waiting_since: string | null; promise_due: string | null;
 }
 export interface Staff {
   id: number; name: string; email: string; role: "agent" | "lead"; skills: string[]; capacity: number;
@@ -50,7 +50,11 @@ export interface IncidentRow {
 export interface Version {
   article_id: string; version: number; source: string; title: string; text: string; removed: number; by: string; at: string | null; note: string;
 }
+export interface PromiseRow {
+  id: number; ticket_id: number; message_id: number; by: string; text: string; made_at: string; due_at: string; closed_at: string | null; how: string | null;
+}
 interface Tables {
+  promises: PromiseRow;
   conversations: Conversation; messages: Message; tickets: TicketRow; staff: Staff; orders: OrderRow; actions: ActionRow;
   verifications: { id: string; conversation_id: string; order_id: string; email: string | null; asked: string; code_hash: string; attempts: number; used: boolean; created_at: string };
   incidents: IncidentRow; incident_chats: { conversation_id: string; incident_id: number; at: string; told: number };
@@ -95,6 +99,7 @@ export class Store {
   private last: Partial<Record<Name, number>> = {};
   private threads = new Map<string, Message[]>();
   private ticketsOf = new Map<string, number[]>();
+  private promised = new Map<number, number[]>();
 
   /** Grows with every change. */
   writes = 0;
@@ -145,6 +150,11 @@ export class Store {
       const thread = (this.threads.get(conv) ?? []).filter((m) => m.id !== key);
       if (row) thread.push(row as unknown as Message);
       this.threads.set(conv, thread);
+    }
+    if (name === "promises" && !before !== !row) {
+      const ticket = ((row ?? before) as unknown as PromiseRow).ticket_id;
+      const ids = (this.promised.get(ticket) ?? []).filter((id) => id !== key);
+      this.promised.set(ticket, row ? [...ids, key as number] : ids);
     }
     if (name === "tickets" && !before !== !row) {
       const conv = ((row ?? before) as unknown as TicketRow).conversation_id;
@@ -262,8 +272,11 @@ export class Store {
       last_message_id: thread.reduce<number | null>((at, m) => (m.role === "note" ? at : m.id), null),
       last_customer_message: mine.at(-1)?.content ?? null,
       waiting_since: mine.filter((m) => m.id > answered).map((m) => m.created_at).sort()[0] ?? null,
+      promise_due: this.openPromise(id)?.due_at ?? null,
     };
   }
+  promisesOf = (ticket: number) => (this.promised.get(ticket) ?? []).map((id) => this.get("promises", id)!);
+  openPromise = (ticket: number) => this.promisesOf(ticket).find((p) => !p.closed_at);
   ticketsFor = (conv: string) => (this.ticketsOf.get(conv) ?? []).map((id) => this.get("tickets", id)!);
   openTicketFor(conv: string): Ticket | undefined {
     const row = this.ticketsFor(conv).filter((t) => t.status !== "resolved").at(-1);

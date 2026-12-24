@@ -7,7 +7,7 @@ export interface Limits {
   change_window_minutes: number; claim_days: number; claim_days_rewards: number;
 }
 export interface Topic {
-  intent: string; weight: number; questions: string[]; reply: string; reason: string | null;
+  intent: string; weight: number; promise: string | null; questions: string[]; reply: string; reason: string | null;
   priority: Priority; agent: string[]; unhappy: number;
 }
 export interface Live {
@@ -30,6 +30,11 @@ interface Data {
   gapDays: number; gapChats: number; same: number; covered: number;
   incident: { windowMinutes: number; baselineMinutes: number; minChats: number; chance: number; every: number; skip: string[]; holding: string };
   actions: { codeMinutes: number; codeAttempts: number; sendsPerOrder: number; verifiedMinutes: number; quoteMinutes: number; titles: Record<string, string> };
+  promises: {
+    patterns: Record<"cue" | "not" | "span" | "day" | "date" | "past" | "clock" | "bare" | "part", string>;
+    numbers: Record<string, number>; minutes: Record<string, number>; parts: Record<string, number>;
+    weekdays: string[]; months: string[]; dayEnd: number; sameThought: number; furthestDays: number;
+  };
   limits: Limits;
   weight: Record<Priority, number>;
   presenceSeconds: number; sessionHours: number;

@@ -5,6 +5,7 @@ import { Incidents } from "./incidents";
 import { Knowledge } from "./knowledge";
 import { read, tokenize, wantsHuman, type Hit, type Reading, type Retriever } from "./language";
 import { Orders, type Order } from "./orders";
+import { Promises } from "./promises";
 import { cut, digest, fixed, regex, round, strip } from "./python";
 import { refused, type Message, type Offer, type Staff, type Store, type Ticket } from "./store";
 import { Router } from "./team";
@@ -86,6 +87,7 @@ function handoverMessage(r: Result, h: Handover, ticket: number): string {
 export class Engine {
   readonly orders: Orders;
   readonly router: Router;
+  readonly promises: Promises;
   readonly incidents: Incidents;
   readonly knowledge: Knowledge;
   private intents = new Map<string, string>();
@@ -93,6 +95,7 @@ export class Engine {
   constructor(readonly store: Store) {
     this.orders = new Orders(store);
     this.router = new Router(store);
+    this.promises = new Promises(store);
     this.incidents = new Incidents(store);
     this.knowledge = new Knowledge(store, (retriever, question) => this.find(retriever, question));
   }

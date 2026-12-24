@@ -23,11 +23,21 @@ export interface Message {
 }
 
 export interface Sla {
-  phase: "first_reply" | "next_reply" | "resolve" | "done";
+  phase: "first_reply" | "next_reply" | "promise" | "resolve" | "done";
   due_at: string;
   minutes_left: number | null;
   breached: boolean;
   paused: boolean;
+}
+
+/** Something the team told a customer it would do by a certain time. */
+export interface Promised {
+  id: number;
+  by: string;
+  text: string;
+  due_at: string;
+  label: string;
+  late: boolean;
 }
 
 export interface Viewer {
@@ -56,6 +66,7 @@ export interface Ticket {
   version: number;
   routing: { by: string; considered: { staff_id: number; name: string; fits: boolean; why: string }[] } | null;
   sla: Sla;
+  promise: Promised | null;
   viewers: Viewer[];
   /** Requests on this chat that wait for a decision. */
   approvals: number;
@@ -192,6 +203,7 @@ export interface Report {
   daily: { date: string; bot: number; team: number }[];
   topics: (Summary & { topic: string })[];
   team: { name: string; tickets: number; first_reply: number | null; on_time: number | null }[];
+  promises: Record<"now" | "before", { due: number; kept: number | null }>;
   refunds: { n: number; total: number; automatic: number };
 }
 
@@ -374,7 +386,7 @@ export const chatApi = {
   send: (message: string, chat: Chat | null, client_id: string) =>
     request<ChatReply>("/api/chat", "POST", { message, conversation_id: chat?.id, customer_name: "Website visitor", client_id }, chat),
   messages: (c: Chat, after = 0) =>
-    request<{ status: ConversationStatus; ticket_id: number | null; agent: string | null; verified: boolean; messages: Message[] }>(
+    request<{ status: ConversationStatus; ticket_id: number | null; agent: string | null; verified: boolean; promise: string | null; messages: Message[] }>(
       own(c, `messages?after=${after}`), "GET", undefined, c,
     ),
   escalate: (c: Chat) => request<{ ticket_id: number }>(own(c, "escalate"), "POST", {}, c),
@@ -409,8 +421,12 @@ export const api = {
     post<{ changed: number }>("/api/tickets/bulk", body),
   assign: (id: number, staff_id: number | null, version?: number) =>
     post<Ticket>(`/api/tickets/${id}/assign`, { staff_id, version }),
-  reply: (id: number, content: string, last_message_id: number | undefined, client_id: string) =>
-    post<Message>(`/api/tickets/${id}/reply`, { content, last_message_id, client_id }),
+  reply: (id: number, content: string, last_message_id: number | undefined, client_id: string, promise: { track: boolean; keeps?: boolean }) =>
+    post<Message>(`/api/tickets/${id}/reply`, { content, last_message_id, client_id, ...promise }),
+  readPromise: (id: number, content: string) =>
+    post<{ promise: { text: string; label: string; closed: boolean } | null; keeps: boolean }>(`/api/tickets/${id}/promise`, { content }),
+  promiseDone: (id: number) => post(`/api/promises/${id}/done`),
+  promiseReopen: (id: number) => post(`/api/promises/${id}/reopen`),
   note: (id: number, content: string) => post<Message>(`/api/tickets/${id}/notes`, { content }),
   draft: (id: number) =>
     post<{ content: string; confidence: number; sources: string[] }>(`/api/tickets/${id}/draft`),

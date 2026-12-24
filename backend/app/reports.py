@@ -8,6 +8,7 @@ from statistics import median
 from typing import Any
 
 from app import sla
+from app.promises import Promises
 from app.store import Store, iso, parse, utcnow
 
 
@@ -69,6 +70,7 @@ def report(store: Store, days: int) -> dict[str, Any]:
         return {"name": name, "tickets": len(rows), "first_reply": round(median(waits)) if waits else None,
                 "on_time": _share(sum(t["on_time"] for t in rows), len(rows))}
 
+    promises = Promises(store)
     money = store.one(
         "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total,"
         " COALESCE(SUM(decided_by = 'policy'), 0) AS automatic FROM actions"
@@ -82,4 +84,5 @@ def report(store: Store, days: int) -> dict[str, Any]:
                          key=lambda r: -r["chats"]),
         "team": sorted((person(k, v) for k, v in people.items()), key=lambda r: -r["tickets"]),
         "refunds": money,
+        "promises": {"now": promises.summary(start, now), "before": promises.summary(before, start)},
     }

@@ -1,4 +1,4 @@
-import { ArrowRight, ChartArea, CircleCheck, Clock, CreditCard, ListChecks, MessageCircleQuestion, Users, type LucideIcon } from "lucide-react";
+import { ArrowRight, CalendarClock, ChartArea, CircleCheck, Clock, CreditCard, ListChecks, MessageCircleQuestion, Users, type LucideIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, type Gap, type Incident, type Report, type Ticket } from "../api";
 import { ago, dueLabel, duration, firstName, percent, topic } from "../format";
@@ -62,7 +62,7 @@ function Next({ incident, tickets, me }: { incident?: Incident; tickets: Ticket[
       <Hero label={incident.status === "suggested" ? "New spike" : "Active incident"} title={incident.title} to="/dashboard/incidents" action={incident.status === "suggested" ? "Answer them together" : "Open incident"}>
         <p className="mt-5 text-[40px] leading-none font-semibold tracking-tight tabular-nums">{incident.chats.length}</p>
         <p className="mt-1">chats about one problem</p>
-        <div className="mt-4 flex -space-x-2" aria-hidden="true">
+        <div className="mt-4 flex -space-x-1" aria-hidden="true">
           {incident.chats.slice(0, 6).map((c) => (
             <span key={c.id} className="grid h-9 w-9 place-items-center rounded-full border-2 border-accent bg-white text-xs font-semibold text-accent-ink">{c.customer_name.split(" ").map((w) => w[0]).join("").slice(0, 2)}</span>
           ))}
@@ -73,8 +73,8 @@ function Next({ incident, tickets, me }: { incident?: Incident; tickets: Ticket[
   const next = tickets.find((t) => t.assignee_id === me) ?? tickets[0];
   if (!next) return <Hero label="All caught up" title="Nobody is waiting for a reply" to="/dashboard/reports" action="See reports" />;
   return (
-    <Hero label={dueLabel(next.sla).text || "Next up"} title={next.customer_name} to={`/dashboard/inbox/${next.id}`} action="Open chat">
-      <p className="mt-3 line-clamp-4 text-base">{next.last_customer_message}</p>
+    <Hero label={next.sla.phase === "promise" ? `Promised ${next.promise!.label}` : dueLabel(next.sla).text || "Next up"} title={next.customer_name} to={`/dashboard/inbox/${next.id}`} action="Open chat">
+      <p className="mt-3 line-clamp-4 text-base">{next.sla.phase === "promise" ? next.promise!.text : next.last_customer_message}</p>
     </Hero>
   );
 }
@@ -113,7 +113,8 @@ function NeedsYou({ tickets, gaps }: { tickets: Ticket[] | null; gaps: Gap[] | n
     ...approvals.map((t) => ({ key: `a${t.id}`, icon: CreditCard, title: t.customer_name, text: t.last_customer_message ?? "", badge: ["Needs approval", "badge-warn"] as [string, string], to: `/dashboard/inbox/${t.id}`, action: "Decide" })),
     ...waiting.map((t) => {
       const due = dueLabel(t.sla);
-      return { key: `t${t.id}`, icon: Clock, title: t.customer_name, text: t.last_customer_message ?? "", badge: [due.tone === "calm" ? `Due in ${due.text}` : due.text, { late: "badge-bad", soon: "badge-warn", calm: "" }[due.tone]] as [string, string], to: `/dashboard/inbox/${t.id}`, action: "Reply" };
+      const promise = t.sla.phase === "promise" ? t.promise : null;
+      return { key: `t${t.id}`, icon: promise ? CalendarClock : Clock, title: t.customer_name, text: promise?.text ?? t.last_customer_message ?? "", badge: [promise ? (promise.late ? `Promise ${due.text}` : `Promised ${promise.label}`) : due.tone === "calm" ? `Due in ${due.text}` : due.text, { late: "badge-bad", soon: "badge-warn", calm: "" }[due.tone]] as [string, string], to: `/dashboard/inbox/${t.id}`, action: "Reply" };
     }),
     ...(gaps ?? []).slice(0, 2).map((g) => ({ key: g.key, icon: MessageCircleQuestion, title: g.question, text: `${topic(g.topic)}, last asked ${ago(g.last_at)} ago`, badge: [`${g.unsolved} unsolved`, "badge-accent"] as [string, string], to: "/dashboard/knowledge", action: g.article ? "Edit" : "Write" })),
   ];

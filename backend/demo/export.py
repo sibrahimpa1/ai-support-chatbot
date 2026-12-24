@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from app import actions, engine, incidents, intents, knowledge, knowledge_base, routing, seed, sla
+from app import actions, engine, incidents, intents, knowledge, knowledge_base, promises, routing, seed, sla
 from app.auth import SESSION_HOURS
 from app.config import BASE_DIR, Settings
 from app.intent_model import IntentClassifier, load_examples
@@ -97,6 +97,9 @@ def build() -> dict[str, Any]:
                     "sendsPerOrder": actions.SENDS_PER_ORDER, "verifiedMinutes": actions.VERIFIED_MINUTES,
                     "quoteMinutes": actions.QUOTE_MINUTES, "titles": actions.TITLES},
         "limits": asdict(Limits()),
+        "promises": {"patterns": promises.PATTERNS, "numbers": promises.NUMBERS, "minutes": promises.MINUTES,
+                     "parts": promises.PARTS, "weekdays": promises.WEEKDAYS, "months": promises.MONTHS,
+                     "dayEnd": promises.DAY_END, "sameThought": promises.SAME_THOUGHT, "furthestDays": promises.FURTHEST_DAYS},
         "weight": routing.WEIGHT,
         "presenceSeconds": routing.PRESENCE_SECONDS,
         "sessionHours": SESSION_HOURS,

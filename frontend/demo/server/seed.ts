@@ -14,12 +14,12 @@ export function seed(engine: Engine, sample: boolean) {
     id: i + 1, name, email: `${name.split(" ")[0].toLowerCase()}@fernway.example`, role, skills, capacity, status: "available", last_assigned_at: null,
   }));
   if (!sample) return;
-  past(engine.store, new Random(SEED));
+  past(engine, new Random(SEED));
   open(engine);
   outage(engine);
 }
 
-function past(store: Store, rng: Random) {
+function past({ store, promises }: Engine, rng: Random) {
   const now = store.now();
   const starts: number[] = [];
   for (let i = 0; i < CONVERSATIONS; i++) {
@@ -55,7 +55,11 @@ function past(store: Store, rng: Random) {
     let replied = addMinutes(botAt, REPLY[topic.priority] * rng.triangular(0.05, 1.25, 0.35));
     const resolved = Math.min(addMinutes(replied, rng.uniform(5, 90)), now - 5 * MINUTE);
     replied = Math.min(replied, resolved);
-    store.addMessage(conv, "agent", rng.choice(topic.agent), { author: agent.name }, replied);
+    const answer = rng.choice(topic.agent);
+    if (topic.promise && resolved - replied > 5 * MINUTE) {
+      promises.replied(ticket.id, store.addMessage(conv, "agent", topic.promise, { author: agent.name }, replied));
+      promises.replied(ticket.id, store.addMessage(conv, "agent", answer, { author: agent.name }, resolved), true, false);
+    } else store.addMessage(conv, "agent", answer, { author: agent.name }, replied);
     store.updateTicket(ticket.id, { status: "resolved", assignee: agent.name, assignee_id: agent.id, first_agent_reply_at: iso(replied), resolved_at: iso(resolved) });
     store.updateConversation(conv, { intent: topic.intent, status: "closed", csat: rated ? (rng.random() < 0.85 ? 5 : 1) : null }, resolved);
   }
@@ -83,7 +87,10 @@ function open(engine: Engine) {
     if (item.order) store.updateConversation(conv, { verified_email: email(item.name), verified_until: iso(now + 8 * HOUR) });
     engine.router.assign(ticket);
     const first = turns(store, conv, item.turns, start, now, item.category, store.ticket(ticket)!.assignee ?? "");
-    if (first !== null) store.updateTicket(ticket, { status: "in_progress", first_agent_reply_at: iso(first) });
+    if (first !== null) {
+      store.updateTicket(ticket, { status: "in_progress", first_agent_reply_at: iso(first) });
+      engine.promises.replied(ticket, store.thread(conv).filter((m) => m.role === "agent").at(-1)!);
+    }
     if (item.order) {
       const quote = engine.orders.quote(store.get("conversations", conv)!, item.order, "refund", { reason: "damaged", items: [0] });
       engine.orders.confirm(store.get("conversations", conv)!, quote.id);

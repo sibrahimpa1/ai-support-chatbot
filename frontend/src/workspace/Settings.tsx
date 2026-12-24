@@ -151,6 +151,7 @@ function LimitsForm({ lead }: { lead: boolean }) {
             <input
               type="number"
               min={0}
+              step={unit === "$" ? 0.01 : 1}
               required
               disabled={!lead}
               className="field w-24 text-right text-ink tabular-nums"
@@ -221,6 +222,8 @@ const VERBS: Record<string, string> = {
   "article.published": "published",
   "article.restored": "restored",
   "article.removed": "removed",
+  "promise.kept": "kept the promise on",
+  "promise.reopened": "reopened the promise on",
   "gap.dismissed": "dismissed gap",
   "incident.opened": "opened incident",
   "incident.edited": "changed the reply for",

@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, ChevronDown, Lock, RotateCcw, SendHorizontal, Sparkles } from "lucide-react";
+import { ArrowLeft, CalendarCheck, CalendarClock, Check, ChevronDown, Lock, RotateCcw, SendHorizontal, Sparkles, X } from "lucide-react";
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, attemptFor, type Message, type Priority, type Ticket, type Viewer } from "../api";
 import { clock, firstName, percent, sameDay, topic } from "../format";
@@ -109,6 +109,11 @@ const Thread = forwardRef<ThreadHandle, Props>(function Thread({ conversationId,
         )}
       </header>
 
+      {ticket?.promise && <PromiseBar ticket={ticket} onDone={(id) => change(async () => {
+        await api.promiseDone(id);
+        toast("Promise kept", { undo: () => change(() => api.promiseReopen(id)) });
+      })} />}
+
       <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto bg-well px-4 py-6 last:rounded-b-[19px]">
         <ol className="mx-auto max-w-2xl space-y-5">
           {data.messages.map((m, i) => (
@@ -145,6 +150,20 @@ const Thread = forwardRef<ThreadHandle, Props>(function Thread({ conversationId,
   );
 });
 export default Thread;
+
+function PromiseBar({ ticket: { promise }, onDone }: { ticket: Ticket; onDone: (id: number) => void }) {
+  const { id, by, text, label, late } = promise!;
+  return (
+    <section aria-label="Promise" className={`flex items-center gap-3 border-b border-line px-4 py-2.5 ${late ? "bg-bad-soft" : "bg-soft"}`}>
+      <CalendarClock size={18} className={`shrink-0 ${late ? "text-bad" : "text-accent-ink"}`} aria-hidden="true" />
+      <div className="mr-auto min-w-0">
+        <p className={`font-semibold ${late ? "text-bad" : "text-accent-ink"}`}>{late ? "Was promised" : "Promised"} {label}</p>
+        <p className="truncate text-xs text-ink/75" title={text}>{firstName(by)}: {text}</p>
+      </div>
+      <button className="btn btn-sm" onClick={() => onDone(id)}><Check size={16} className="text-good" aria-hidden="true" /> Done</button>
+    </section>
+  );
+}
 
 function Bubble({ message: m, customer }: { message: Message; customer: string }) {
   if (m.role === "system") return <li className="mx-auto w-fit max-w-full rounded-2xl bg-ink/5 px-3.5 py-1 text-center text-xs text-muted">{m.content}</li>;
@@ -197,8 +216,29 @@ const Composer = forwardRef<ThreadHandle, {
   const [replaced, setReplaced] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
+  // What the reply promises, and the agent's own word on it.
+  const [seen, setSeen] = useState<Awaited<ReturnType<typeof api.readPromise>> | null>(null);
+  const [ignored, setIgnored] = useState<string | null>(null);
+  const [keeps, setKeeps] = useState<boolean | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const attempt = useRef({ content: "", id: "" });
+
+  const reading = mode === "reply" ? text.trim() : "";
+  const open = ticket.promise?.id;
+  useEffect(() => {
+    if (!reading) return setSeen(null);
+    let current = true;
+    const timer = setTimeout(() => api.readPromise(ticket.id, reading).then((r) => current && setSeen(r), () => {}), 250);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [reading, ticket.id, open]);
+  useEffect(() => setKeeps(null), [open]);
+  const found = seen?.promise ?? null;
+  const tracked = found !== null && found.text !== ignored;
+  // A new promise takes the place of the open one.
+  const keeping = keeps ?? seen?.keeps ?? false;
 
   const write = (value: string) => {
     setText(value);
@@ -242,10 +282,12 @@ const Composer = forwardRef<ThreadHandle, {
       if (mode === "note") await api.note(ticket.id, content);
       else {
         attempt.current = attemptFor(attempt.current, content);
-        await api.reply(ticket.id, content, lastSeen, attempt.current.id);
+        await api.reply(ticket.id, content, lastSeen, attempt.current.id, { track: ignored === null || !content.includes(ignored), ...(keeps !== null && { keeps }) });
         attempt.current = { content: "", id: "" };
       }
       write("");
+      setIgnored(null);
+      setKeeps(null);
       setSource(null);
       setReplaced(null);
       onSent();
@@ -285,6 +327,23 @@ const Composer = forwardRef<ThreadHandle, {
             }}
             className="bare block w-full resize-none bg-transparent px-4 pt-3 pb-1 leading-5 placeholder:text-muted"
           />
+          {(found || (open && reading)) && (
+            <div className="flex flex-wrap gap-2 px-3 pt-1" role="status">
+              {found && (tracked ? (
+                <span className={`badge h-8 pr-1 pl-3 ${found.closed ? "badge-warn" : "badge-accent"}`}>
+                  <CalendarClock size={14} aria-hidden="true" /> Promise for {found.label}{found.closed && ", we're closed"}
+                  <button className="grid h-6 w-6 place-items-center rounded-full hover:bg-ink/10" aria-label="Do not track this promise" onClick={() => setIgnored(found.text)}><X size={14} /></button>
+                </span>
+              ) : (
+                <button className="badge h-8 px-3 hover:bg-ink/10" onClick={() => setIgnored(null)}><CalendarClock size={14} aria-hidden="true" /> Track promise</button>
+              ))}
+              {open && !tracked && (
+                <button className={`badge h-8 px-3 ${keeping ? "badge-good" : "hover:bg-ink/10"}`} aria-pressed={keeping} onClick={() => setKeeps(!keeping)}>
+                  <CalendarCheck size={14} aria-hidden="true" /> {keeping ? "Keeps the promise" : "Promise stays open"}
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex items-center gap-1 p-2">
             <button className={`btn btn-quiet btn-sm ${mode === "reply" ? "bg-ink/7 text-ink" : ""}`} aria-pressed={mode === "reply"} disabled={sending} onClick={() => change("reply")}>Reply</button>
             <button className={`btn btn-quiet btn-sm ${mode === "note" ? "bg-ink/7 text-ink" : ""}`} aria-pressed={mode === "note"} disabled={sending} onClick={() => change("note")}>Note</button>

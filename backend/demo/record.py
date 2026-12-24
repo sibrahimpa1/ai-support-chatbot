@@ -23,7 +23,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app import actions, engine, incidents, knowledge, orders, reports, routing, security, seed, sla, store
+from app import actions, engine, incidents, knowledge, orders, promises, reports, routing, security, seed, sla, store
 from app import auth as accounts
 from app import main as web
 from app.intent_model import IntentClassifier, load_examples
@@ -34,7 +34,7 @@ from app.similarity import Similarity, cluster
 from demo.export import OUT, settings
 from eval.run_eval import EVAL_DIR
 
-TIMED = (store, accounts, actions, engine, incidents, knowledge, web, orders, reports, routing, seed)
+TIMED = (store, accounts, actions, engine, incidents, knowledge, web, orders, promises, reports, routing, seed)
 MONDAY = datetime(2026, 11, 16, 17, 30, 12, 345678, tzinfo=timezone.utc)  # 10:30 in Denver, a normal working day
 
 # Wording that is easy to get wrong: refusals, handovers, private data, odd characters and empty topics.
@@ -57,6 +57,16 @@ TRICKY = [
     "<script>alert(1)</script>", "**bold** _it_ [x](javascript:alert(1))", "' OR 1=1 --", "a", "a" * 2000, "tent " * 300,
     "  leading and trailing  ", "line one\nline two\n\nreturn policy?", "RETURN POLICY", "ReFuNd PoLiCy", "warranty claim",
     "why does checkout say payment failed", "payment failed", "my card was declined at checkout", "\u00a0return\u2003policy\u00a0",
+]
+
+
+WHEN = [
+    "in 20 minutes", "within the hour", "in half an hour", "in 2-3 hours", "within 24 hours", "in a couple of days", "in 3 business days",
+    "within a few working days", "in two weeks", "in 45 business days", "in 90 days", "today", "tonight", "tomorrow", "tomorrow by noon",
+    "tomorrow at 9:15", "by 5", "by 9", "by 2:30 am tomorrow", "at 13:00", "by 11:59 p.m.", "by eod", "by the end of the day", "this week",
+    "by the end of the week", "next week", "by the end of next week", "on Monday", "this Friday", "next Friday at 4pm", "on Sunday morning",
+    "by Saturday", "on Sunday at 2:30 am", "on Sunday at 1:30 am", "by March 14", "by Nov. 1st, 1:30 am", "by February 29", "by December 25",
+    "by Jan 2 at noon", "about the order from Monday", "since yesterday", "this evening", "in the afternoon", "after lunch", "soon",
 ]
 
 
@@ -507,6 +517,55 @@ def edges(r: Recording) -> None:
     r.everything()
 
 
+def promised(r: Recording) -> None:
+    """Promises that are kept, moved, missed, taken back and left alone."""
+    r.sign_in(1)
+    ada = Visitor(r)
+    ada.say("agent please")
+    number = ada.post("escalate")["ticket_id"]
+    ticket = f"/api/tickets/{number}"
+
+    def reply(content: str, **extra: Any) -> dict[str, Any] | None:
+        r.post(f"{ticket}/promise", {"content": content})
+        r.post(f"{ticket}/reply", {"content": content, **extra})
+        ada.get("messages")
+        return next(t for t in r.get("/api/tickets") if t["id"] == number)["promise"]
+
+    reply("Let me ask the warehouse. I'll get back to you by 3 p.m.", client_id="promise-0001")
+    reply("Let me ask the warehouse. I'll get back to you by 3 p.m.", client_id="promise-0001")
+    reply("Which size is it?")
+    reply("Sorry, I meant that I'll write by 1:15 pm")
+    r.tick(3600)
+    ada.say("Any news?")
+    r.get("/api/tickets")
+    r.tick(7200)
+    r.get("/api/tickets")
+    ada.get("messages")
+    reply("Still looking, no time yet", keeps=False)
+    first = reply("Found it. You'll have the tracking number tomorrow morning")
+    for step in ("done", "done", "reopen", "reopen"):
+        r.post(f"/api/promises/{first['id']}/{step}")
+    r.tick(900)
+    r("PATCH", ticket, {"status": "resolved"})
+    r.post(f"/api/promises/{first['id']}/reopen")
+    r("PATCH", ticket, {"status": "in_progress"})
+    r.post(f"/api/promises/{first['id']}/done")
+    reply("We'll sort it out by Sunday", track=False)
+    reply("We'll sort it out by Sunday", track="maybe")
+    for bad in ({}, {"content": "x" * 4001}, {"content": ""}):
+        r.post(f"{ticket}/promise", bad)
+    r.post("/api/tickets/9999/promise", {"content": "I'll write tomorrow"})
+    r.post("/api/promises/9999/done")
+    # Everything that is open in the sample queue.
+    for t in r.get("/api/tickets"):
+        if t["promise"]:
+            r.post(f"/api/tickets/{t['id']}/reply", {"content": "It is solved."})
+    r.tick(3 * 86400)
+    r.everything()
+    r.post("/api/auth/sign-out")
+    r.post(f"/api/promises/{first['id']}/done")
+
+
 def incident_flow(r: Recording) -> None:
     r.sign_in(3)
     found = r.get("/api/incidents")
@@ -652,7 +711,8 @@ def wander(r: Recording, seed_number: int, steps: int = 260) -> None:
         if pick == 0:
             r.sign_in(rng.randint(1, len(seed.STAFF)))
         elif pick == 1:
-            r.post(f"{path}/reply", {"content": rng.choice(asked)[:300], "last_message_id": t["last_message_id"]})
+            told = rng.choice(asked)[:300] if rng.random() < 0.5 else f"I'll write {rng.choice(WHEN)}"
+            r.post(f"{path}/reply", {"content": told, "last_message_id": t["last_message_id"]})
         elif pick == 2:
             r("PATCH", path, {"status": rng.choice(["open", "in_progress", "resolved"]), "version": t["version"]})
         elif pick == 3:
@@ -706,10 +766,19 @@ def functions() -> dict[str, Any]:
         end = start + timedelta(seconds=rng.uniform(-9, 9) * 86400)
         minutes = rng.choice([1, 30, 240, 480, 2880, rng.uniform(0, 5000)])
         slas.append([store_time(start), store_time(end), minutes, store_time(sla.add_minutes(start, minutes)), sla.minutes_between(start, end)])
+    said = []
+    for _ in range(4000):
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=rng.uniform(0, 800 * 86400))
+        text = " ".join(rng.choice(["I'll", "We will", "You\u2019ll hear from us", "I'm going to write", "You can return it", "It will be fixed", "I can't do it", "Will I", "We'll need it"])
+                        + f" {rng.choice(['', 'call you ', 'send 2 items '])}{rng.choice(WHEN)}{rng.choice(['.', '!', '?', '', ' if that works.', ', ok?'])}"
+                        for _ in range(rng.randint(1, 3)))
+        found = promises.find(text, start)
+        said.append([store_time(start), text, found and [found.text, store_time(found.due), promises.label(found.due, start)]])
+    said += [[store_time(MONDAY), t, (f := promises.find(t, MONDAY)) and [f.text, store_time(f.due), promises.label(f.due, MONDAY)]] for t in asked + noise]
     draws = random.Random(7)
     numbers = [draws.random() for _ in range(5)] + [draws.triangular(0, 30, 0) for _ in range(5)] + [draws.gauss(1400, 350) for _ in range(5)]
     numbers += [draws.uniform(4, 20) for _ in range(5)] + [draws.choice(range(97)) for _ in range(50)] + [draws.choices(range(5), [1, 2, 3, 4, 5])[0] for _ in range(20)]
-    return {"read": read, "clusters": clusters, "sla": slas, "random": [float(n) for n in numbers],
+    return {"read": read, "clusters": clusters, "sla": slas, "promises": said, "random": [float(n) for n in numbers],
             "private": [[t, knowledge.without_private_data(t, "Jordan Lee")] for t in asked + [
                 "Hi, I'm Jordan Lee, call +1 415 555 0199 or jordan@example.com about FW-10236", "hello! where is 1Z999AA10123456784"]]}
 
@@ -756,6 +825,7 @@ def main() -> None:
         ("pages-holidays", pages, datetime(2027, 1, 4, 0, 30, tzinfo=timezone.utc), True),
         ("pages-spring", pages, datetime(2027, 3, 15, 23, 59, 59, tzinfo=timezone.utc), True),
         ("chats", chats, MONDAY, True),
+        ("promises", promised, MONDAY, True),
         ("order-actions", order_actions, MONDAY + day, True),
         ("staff-actions", staff_actions, MONDAY + 2 * day, True),
         ("inbox", inbox, MONDAY + 3 * day, True),

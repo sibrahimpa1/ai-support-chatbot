@@ -2,7 +2,7 @@ import { CircleCheck, History, Megaphone, MessagesSquare, Plus, SendHorizontal, 
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type Incident } from "../api";
-import { ago, clock, since } from "../format";
+import { ago, clock, plural, since } from "../format";
 import { useSession } from "../session";
 import { Avatar, CardHead, Chip, Dialog, Empty, Failed, Loading, Page, usePolling, useToast } from "../ui";
 
@@ -33,7 +33,7 @@ export default function Incidents() {
                       <p className="font-semibold">{i.title}</p>
                       <p className="text-muted">Closed {clock(i.closed_at!)} by {i.closed_by}</p>
                     </div>
-                    <span className="badge badge-good">{i.chats.length} chats answered</span>
+                    <span className="badge badge-good">{plural(i.chats.length, "chat")} answered</span>
                   </li>
                 ))}
               </ul>
@@ -80,7 +80,7 @@ function Card({ incident: i, lead, onChanged }: { incident: Incident; lead: bool
               {[
                 [String(i.chats.length), i.chats.length === 1 ? "chat" : "chats"],
                 ...(suggested && i.expected != null ? [[i.expected < 1 ? "0" : String(Math.round(i.expected)), "usual in 2 hours"]] : []),
-                [String(i.open_tickets), "open tickets"],
+                [String(i.open_tickets), i.open_tickets === 1 ? "open ticket" : "open tickets"],
               ].map(([value, label]) => (
                 <div key={label} className="flex flex-col-reverse"><dt>{label}</dt><dd className="text-[32px] leading-10 font-semibold tracking-tight tabular-nums">{value}</dd></div>
               ))}
@@ -121,7 +121,7 @@ function Card({ incident: i, lead, onChanged }: { incident: Incident; lead: bool
             </label>
             {i.open_tickets > 0 && (
               <label className="flex items-center gap-3">
-                <input type="checkbox" checked={close} onChange={() => setClose(!close)} /> Close their {i.open_tickets} open tickets
+                <input type="checkbox" checked={close} onChange={() => setClose(!close)} /> Close their {plural(i.open_tickets, "open ticket")}
               </label>
             )}
             <div className="flex gap-2">
@@ -143,7 +143,7 @@ function Card({ incident: i, lead, onChanged }: { incident: Incident; lead: bool
             <div className="flex flex-wrap gap-2">
               {suggested ? (
                 <>
-                  <button className="btn btn-primary" disabled={busy || title.trim().length < 3 || reply.trim().length < 3} onClick={() => run(() => api.openIncident(i.id, title, reply), `Sent to ${untold} customers`)}>
+                  <button className="btn btn-primary" disabled={busy || title.trim().length < 3 || reply.trim().length < 3} onClick={() => run(() => api.openIncident(i.id, title, reply), `Sent to ${plural(untold, "customer")}`)}>
                     <SendHorizontal size={16} aria-hidden="true" /> Send to {untold} and open
                   </button>
                   <button className="btn" disabled={busy} onClick={() => run(() => api.dismissIncident(i.id), "Spike dismissed")}>Not an incident</button>

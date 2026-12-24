@@ -82,6 +82,12 @@ def state(ticket: dict[str, Any], now: datetime) -> dict[str, Any]:
         # The ball is with the customer: only the overall target keeps running.
         phase, since, target = "resolve", ticket["created_at"], RESOLVE[ticket["priority"]]
     due = add_minutes(parse(since), target)
+    promised = parse(ticket["promise_due"]) if ticket["promise_due"] else None
+    if promised and (phase == "resolve" or promised < due):
+        # The customer was told a time on the clock, so opening hours do not stretch it.
+        left = (promised - now).total_seconds() / 60
+        return {"phase": "promise", "due_at": iso(promised), "minutes_left": round(left),
+                "breached": promised <= now, "paused": False}
     left = minutes_between(now, due)
     return {"phase": phase, "due_at": iso(due), "minutes_left": round(left), "breached": due <= now,
             "paused": not is_open(now)}

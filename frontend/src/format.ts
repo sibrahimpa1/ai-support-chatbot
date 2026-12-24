@@ -27,7 +27,7 @@ export const REASONS = {
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 export const money = (cents: number) => usd.format(cents / 100);
 export const percent = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(x * 100)}%`);
-export const firstName = (name: string) => name.split(" ")[0];
+export const firstName = (name: string) => (name === "Website visitor" ? name : name.split(" ")[0]);
 export const initials = (name: string) => name.split(" ").map((w) => w[0]).slice(0, 2).join("");
 
 export function duration(minutes: number): string {
@@ -42,6 +42,8 @@ export function dueLabel(sla: Sla): { text: string; tone: "late" | "soon" | "cal
   if (sla.phase === "done" || sla.minutes_left == null) return { text: "", tone: "calm" };
   if (sla.breached) return { text: `${duration(sla.minutes_left)} late`, tone: "late" };
   if (sla.phase === "resolve") return { text: "Waiting", tone: "calm" };
+  // Promises are on the clock, not in opening hours, so days are real days.
+  if (sla.phase === "promise" && sla.minutes_left >= 2880) return { text: `${Math.round(sla.minutes_left / 1440)}d`, tone: "calm" };
   return { text: duration(sla.minutes_left), tone: sla.minutes_left <= 10 ? "soon" : "calm" };
 }
 
@@ -60,3 +62,4 @@ export const clock = (iso: string) =>
 /** Whether two moments fall on the same day for the person looking at them. */
 export const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
 export const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

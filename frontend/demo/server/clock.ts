@@ -19,23 +19,25 @@ const local = new Intl.DateTimeFormat("en-US", {
 });
 
 /** The local date and clock of an instant, written as if it were UTC. */
-function wall(at: number): number {
+export function wall(at: number): number {
   const p = Object.fromEntries(local.formatToParts(at / 1000).map((x) => [x.type, Number(x.value)]));
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) * 1000;
 }
 /** "Tuesday, December 22", in the shop's zone. */
 export const longDate = (at: number) => new Date(at / 1000).toLocaleDateString("en-US", { timeZone: zone, weekday: "long", month: "long", day: "numeric" });
-const dateOf = (at: number) => Math.floor(wall(at) / DAY);
+export const dateOf = (at: number) => Math.floor(wall(at) / DAY);
 
 /** The instant at which the local clock shows `minutes` after midnight on that date. */
-function instant(date: number, minutes: number): number {
+export function instant(date: number, minutes: number): number {
   const shown = date * DAY + minutes * MINUTE;
   const guess = shown - (wall(shown) - shown);
-  return shown - (wall(guess) - guess);
+  const at = shown - (wall(guess) - guess);
+  // An hour that the clock change skips is read with the time before it, like Python does.
+  return wall(at) === shown ? at : guess;
 }
 
 const known = new Map<number, [number, number] | null>();
-function opening(date: number): [number, number] | null {
+export function opening(date: number): [number, number] | null {
   let found = known.get(date);
   if (found === undefined) {
     const day = new Date(date * 86400000);
@@ -47,7 +49,9 @@ function opening(date: number): [number, number] | null {
   return found;
 }
 
-function isOpen(at: number): boolean {
+export const closing = (date: number) => opening(date)?.[1];
+
+export function isOpen(at: number): boolean {
   const span = opening(dateOf(at));
   return span !== null && span[0] <= at && at < span[1];
 }
@@ -81,7 +85,7 @@ export function minutesBetween(a: number, b: number): number {
   return total / MINUTE;
 }
 
-type Waiting = Pick<TicketRow, "status" | "first_agent_reply_at" | "resolved_at" | "created_at"> & { priority: Priority; waiting_since: string | null };
+type Waiting = Pick<TicketRow, "status" | "first_agent_reply_at" | "resolved_at" | "created_at"> & { priority: Priority; waiting_since: string | null; promise_due: string | null };
 
 /** What a ticket is waiting for and how long is left. */
 export function state(t: Waiting, now: number) {
@@ -94,5 +98,9 @@ export function state(t: Waiting, now: number) {
     : t.waiting_since ? (["next_reply", t.waiting_since, REPLY] as const)
     : (["resolve", t.created_at, RESOLVE] as const);
   const due = addMinutes(parse(since), target[t.priority]);
+  const promised = t.promise_due && parse(t.promise_due);
+  // The customer was told a time on the clock, so opening hours do not stretch it.
+  if (promised && (phase === "resolve" || promised < due))
+    return { phase: "promise", due_at: iso(promised), minutes_left: round((promised - now) / MINUTE), breached: promised <= now, paused: false };
   return { phase, due_at: iso(due), minutes_left: round(minutesBetween(now, due)), breached: due <= now, paused: !isOpen(now) };
 }

@@ -1,4 +1,4 @@
-import { ArrowUp, BookOpen, ChevronLeft, MessageCircle, Package, RotateCcw, ShieldCheck, SquarePen, ThumbsDown, ThumbsUp, Undo2, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowUp, BookOpen, CalendarClock, ChevronLeft, MessageCircle, Package, RotateCcw, ShieldCheck, SquarePen, ThumbsDown, ThumbsUp, Undo2, UserRound, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, attemptFor, chatApi, type Chat, type Message, type Offer } from "../api";
 import { Mark } from "../Mark";
@@ -69,6 +69,7 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
   const [waiting, setWaiting] = useState(false);
   const [withTeam, setWithTeam] = useState(false);
   const [agent, setAgent] = useState<string | null>(null);
+  const [promise, setPromise] = useState<string | null>(null);
   const [rated, setRated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [service, setService] = useState<Offer | null>(null);
@@ -99,6 +100,7 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
     setMessages([WELCOME]);
     setWithTeam(false);
     setAgent(null);
+    setPromise(null);
     setRated(false);
     setService(null);
     setError(null);
@@ -115,6 +117,7 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
       merge(res.messages);
       setWithTeam(res.status === "escalated");
       setAgent(res.agent);
+      setPromise(res.promise);
     } catch (e) {
       if (mine === turn.current && e instanceof ApiError && e.status === 404) reset();
     }
@@ -307,6 +310,11 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
             )}
           </div>
 
+          {promise && (
+            <p role="status" className="flex items-center gap-2 border-t border-line bg-soft px-4 py-2.5 text-sm font-medium text-accent-ink">
+              <CalendarClock size={16} className="shrink-0" aria-hidden="true" /> You will hear from us by {promise}
+            </p>
+          )}
           {error && <p role="alert" className="bg-bad-soft px-4 py-2.5 text-sm text-bad">{error}</p>}
           <form
             className="flex items-end gap-2 border-t border-line bg-white p-3"

@@ -5,6 +5,7 @@ import { data } from "../server/data";
 import { withoutPrivateData } from "../server/knowledge";
 import { cluster, probabilities, read, Retriever, vector, wantsHuman } from "../server/language";
 import { evaluate, type Order } from "../server/orders";
+import { find, label } from "../server/promises";
 import { Random } from "../server/python";
 import { Server } from "../server/routes";
 import type { Machine } from "../server/store";
@@ -70,6 +71,12 @@ describe("single functions", () => {
     for (const [start, end, minutes, due, between] of f.sla) {
       expect(addMinutes(start, minutes)).toBe(due);
       expect(Math.abs(minutesBetween(start, end) - between)).toBeLessThan(1e-6);
+    }
+  });
+  it("reads the same promises", () => {
+    for (const [now, text, expected] of f.promises) {
+      const found = find(text, now);
+      expect(found && [found.text, found.due, label(found.due, now)], `${new Date(now / 1000).toISOString()} ${text}`).toEqual(expected);
     }
   });
   it("removes private data the same way", () => {

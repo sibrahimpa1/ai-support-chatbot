@@ -59,6 +59,12 @@ class AgentReply(BaseModel):
     # The newest message the agent had on screen. Newer ones turn the reply into a conflict.
     last_message_id: int | None = None
     client_id: ClientId | None = None
+    track: bool = True  # follow up on a promise in the text
+    keeps: bool | None = None  # whether it keeps the open promise; by default yes, unless it was just made
+
+
+class PromiseText(BaseModel):
+    content: str = Field(max_length=4000)
 
 
 class Note(BaseModel):
@@ -316,6 +322,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Ticket not found")
         return ticket
 
+    def promise_view(ticket: dict[str, Any] | None) -> dict[str, Any] | None:
+        row = engine().promises.open_for(ticket["id"]) if ticket and ticket["promise_due"] else None
+        return engine().promises.view(row, utcnow()) if row else None
+
     def for_customer(message: dict[str, Any] | None) -> dict[str, Any] | None:
         """Customers see the words, not the confidence, intent or staff surnames."""
         if message is None:
@@ -402,9 +412,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def conversation_messages(conv: Customer, after: int = 0):
         ticket = store().open_ticket_for(conv["id"])
         email = engine().actions.verified_email(conv)
+        promise = promise_view(ticket)
         return {"status": conv["status"], "ticket_id": ticket["id"] if ticket else None,
                 "agent": (ticket["assignee"] or "").split(" ")[0] or None if ticket else None,
-                "verified": email is not None,
+                "verified": email is not None, "promise": promise["label"] if promise and not promise["late"] else None,
                 "messages": [for_customer(m) for m in store().get_messages(conv["id"], after)]}
 
     @app.post("/api/conversations/{conv_id}/escalate")
@@ -477,7 +488,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if viewers is None:
             viewers = engine().router.present()
         return ticket | {"approvals": engine().actions.waiting_by_chat().get(ticket["conversation_id"], 0),
-                         "sla": sla.state(ticket, utcnow()),
+                         "promise": promise_view(ticket), "sla": sla.state(ticket, utcnow()),
                          "viewers": [v for v in viewers if v["ticket_id"] == ticket["id"]]}
 
     @app.get("/api/conversations")
@@ -529,6 +540,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if waiting := engine().actions.waiting(conv_id):
                 raise Conflict(f"{describe(waiting[0])} is still waiting for a decision")
             fields["resolved_at"] = iso(utcnow())
+            engine().promises.resolved(ticket_id, fields["resolved_at"])
             store().update_conversation(conv_id, status="closed")
             store().add_message(conv_id, "system", "The support team marked this conversation as resolved.")
         elif "status" in fields and ticket["status"] == "resolved":
@@ -536,6 +548,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if other:
                 raise Conflict(f"This customer already has open ticket #{other['id']}")
             fields["resolved_at"] = None
+            engine().promises.reopened(ticket_id)
             store().update_conversation(conv_id, status="escalated")
             store().add_message(conv_id, "system", "The support team reopened this conversation.")
         store().update_ticket(ticket_id, version, **fields)
@@ -599,7 +612,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not ticket["assignee_id"]:
                 fields |= {"assignee": member["name"], "assignee_id": member["id"]}
             store().update_ticket(ticket_id, **fields)
+            engine().promises.replied(ticket_id, message, body.keeps, body.track)
             return message
+
+    @app.post("/api/tickets/{ticket_id}/promise")
+    def read_promise(ticket_id: int, body: PromiseText, _: Staff):
+        """What a reply would promise, while it is being written."""
+        ticket_or_404(ticket_id)
+        return engine().promises.preview(ticket_id, body.content)
+
+    @app.post("/api/promises/{promise_id}/done")
+    def promise_done(promise_id: int, member: Staff):
+        engine().promises.done(promise_id, member["name"])
+        return {"ok": True}
+
+    @app.post("/api/promises/{promise_id}/reopen")
+    def promise_reopen(promise_id: int, member: Staff):
+        engine().promises.reopen(promise_id, member["name"])
+        return {"ok": True}
 
     @app.post("/api/tickets/{ticket_id}/notes")
     def note(ticket_id: int, body: Note, member: Staff):

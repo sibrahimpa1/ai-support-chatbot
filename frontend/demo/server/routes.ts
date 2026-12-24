@@ -189,7 +189,7 @@ export class Server {
     return { id, role, content, created_at, meta, author: firstName(m.author), sources: m.sources.flatMap((s) => titles.get(s) ?? []) };
   }
   private ticketView(ticket: Ticket, viewers = this.engine.router.present()) {
-    return { ...ticket, approvals: this.engine.orders.waiting(ticket.conversation_id).length, sla: state(ticket, this.store.now()), viewers: viewers.filter((v) => v.ticket_id === ticket.id) };
+    return { ...ticket, approvals: this.engine.orders.waiting(ticket.conversation_id).length, promise: this.engine.promises.view(this.store.openPromise(ticket.id)), sla: state(ticket, this.store.now()), viewers: viewers.filter((v) => v.ticket_id === ticket.id) };
   }
   private orderView(conv: Conversation, o: Order, actor: "customer" | "agent" | "lead") {
     const { id, customer, status, eta, carrier, tracking, items, address, total, paid, payments, refunded, placed_at, delivered_at, rewards } = o;
@@ -257,8 +257,10 @@ export class Server {
     });
     this.own("GET", "messages", (conv, { query }) => {
       const ticket = store.openTicketFor(conv.id);
+      const promise = engine.promises.view(ticket && store.openPromise(ticket.id));
       return {
         status: conv.status, ticket_id: ticket?.id ?? null, agent: firstName(ticket?.assignee ?? null), verified: orders.verifiedEmail(conv) !== null,
+        promise: promise && !promise.late ? promise.label : null,
         messages: store.messages(conv.id, Number(query.get("after") ?? 0)).map((m) => this.forCustomer(m)),
       };
     });
@@ -310,12 +312,14 @@ export class Server {
       const [waiting] = this.engine.orders.waiting(conv);
       if (waiting) throw conflict(`${describe(waiting)} is still waiting for a decision`);
       fields.resolved_at = store.stamp();
+      this.engine.promises.resolved(id, fields.resolved_at);
       store.updateConversation(conv, { status: "closed" });
       store.addMessage(conv, "system", "The support team marked this conversation as resolved.");
     } else if (fields.status && ticket.status === "resolved") {
       const other = store.openTicketFor(conv);
       if (other) throw conflict(`This customer already has open ticket #${other.id}`);
       fields.resolved_at = null;
+      this.engine.promises.reopened(id);
       store.updateConversation(conv, { status: "escalated" });
       store.addMessage(conv, "system", "The support team reopened this conversation.");
     }
@@ -332,7 +336,7 @@ export class Server {
 
   private staffRoutes() {
     const { store, engine } = this;
-    const { orders, router, incidents } = engine;
+    const { orders, router, incidents, promises } = engine;
     this.staff("GET", "/conversations", ({ query }) => store.listConversations(query.get("status"), Number(query.get("limit") ?? 50), query.get("q")));
     this.staff("GET", "/conversations/:key", ({ params: [id] }) => {
       const { token_hash: _, ...conv } = this.conversation(id);
@@ -397,6 +401,8 @@ export class Server {
       const content = text(body, "content", 4000);
       const last = maybe(body, "last_message_id", () => whole(body, "last_message_id"));
       const client = clientId(body);
+      const track = yes(body, "track", true);
+      const keeps = maybe(body, "keeps", () => yes(body, "keeps"));
       return store.tx(() => {
         const ticket = this.ticket(params[0]);
         const conv = ticket.conversation_id;
@@ -411,8 +417,21 @@ export class Server {
           ...(ticket.status === "open" && { status: "in_progress" }),
           ...(!ticket.assignee_id && { assignee: me.name, assignee_id: me.id }),
         });
+        promises.replied(ticket.id, message, keeps, track);
         return message;
       });
+    });
+    this.staff("POST", "/tickets/:id/promise", ({ params, body }) => {
+      const content = loose({ content: body.content ?? 0 }, "content", 4000);
+      return promises.preview(this.ticket(params[0]).id, content);
+    });
+    this.staff("POST", "/promises/:id/done", ({ params }, me) => {
+      promises.done(Number(params[0]), me.name);
+      return { ok: true };
+    });
+    this.staff("POST", "/promises/:id/reopen", ({ params }, me) => {
+      promises.reopen(Number(params[0]), me.name);
+      return { ok: true };
     });
     this.staff("POST", "/tickets/:id/notes", ({ params, body }, me) => {
       const content = text(body, "content", 4000);

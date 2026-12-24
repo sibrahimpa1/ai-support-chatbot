@@ -55,10 +55,11 @@ function Support({ days }: { days: number }) {
         </section>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-5 max-lg:*:last:col-span-2">
         <Kpi label="First reply" value={now.first_reply == null ? "–" : duration(now.first_reply)} />
         <Kpi label="Replied on time" value={percent(now.on_time)} change={diff(now.on_time, before.on_time)} />
         <Kpi label="Found it helpful" value={percent(now.helpful)} change={diff(now.helpful, before.helpful)} />
+        <Kpi label="Promises kept" value={percent(data.promises.now.kept)} change={diff(data.promises.now.kept, data.promises.before.kept)} />
         <Kpi label="Refunded" value={money(data.refunds.total)} />
       </div>
 
