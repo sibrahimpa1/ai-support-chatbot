@@ -99,7 +99,7 @@ function Support({ days }: { days: number }) {
                 <Avatar name={p.name} look="agent" />
                 <div className="mr-auto min-w-0">
                   <p className="truncate font-semibold">{p.name}</p>
-                  <p className="text-xs text-muted tabular-nums">{p.tickets} tickets, first reply {duration(p.first_reply)}</p>
+                  <p className="text-xs text-muted tabular-nums">{p.tickets} {p.tickets === 1 ? "ticket" : "tickets"}{p.first_reply != null && `, first reply ${duration(p.first_reply)}`}</p>
                 </div>
                 <span className={`badge tabular-nums ${(p.on_time ?? 0) >= 0.8 ? "badge-good" : "badge-warn"}`}>{percent(p.on_time)} on time</span>
               </li>

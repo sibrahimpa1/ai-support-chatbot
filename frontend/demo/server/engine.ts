@@ -1,18 +1,21 @@
 /** One customer message: read it, look up orders, find the article, quote it, or hand over (engine.py, providers/mock.py). */
+import { longDate, MINUTE, parse } from "./clock";
 import { data } from "./data";
 import { Incidents } from "./incidents";
 import { Knowledge } from "./knowledge";
 import { read, tokenize, wantsHuman, type Hit, type Reading, type Retriever } from "./language";
 import { Orders, type Order } from "./orders";
-import { cut, fixed, regex, round, strip } from "./python";
+import { cut, digest, fixed, regex, round, strip } from "./python";
 import { refused, type Message, type Offer, type Staff, type Store, type Ticket } from "./store";
 import { Router } from "./team";
 import type { Priority } from "./data";
 
 interface Result { answer: string; intent: string; confidence: number; reason?: string; sources: string[] }
 interface Handover { reason: string; priority: Priority }
-type Shown = Record<string, Pick<Order, "status" | "eta"> & Partial<Pick<Order, "carrier" | "tracking">> & { items?: string[] }>;
+type Shown = Record<string, Pick<Order, "status" | "eta"> & { delivered_on?: string } & Partial<Pick<Order, "carrier" | "tracking">> & { items?: string[] }>;
 
+const REOPEN = 10 * MINUTE; // How long a lost first message can be sent again.
+const APPROVALS: Record<string, string> = { refund: "Refund", cancel_order: "Cancellation", change_address: "Address change" };
 const ASKED = "Customer requested a human agent";
 const UPSET = "Frustrated customer / complaint";
 const OFFERS = data.offers.map(([kind, reason, p]) => ({ kind, reason, test: regex(p, "i") }));
@@ -41,7 +44,8 @@ function offer(text: string, nlu: Reading, hasOrder: boolean, verified: boolean)
 function line(id: string, o: Shown[string]): string {
   const items = o.items?.length ? ` (${o.items.join(", ")})` : "";
   if (o.status === "Cancelled") return `Order ${id}${items} was cancelled.`;
-  return `Order ${id}${items} is currently **${o.status}**${o.eta ? `, estimated delivery: ${o.eta}` : ""}.`
+  const when = !o.eta ? "" : o.eta.startsWith("ships") ? ` and ${o.eta}` : `, estimated delivery: ${o.eta}`;
+  return `Order ${id}${items} ${o.delivered_on ? `was **delivered on ${o.delivered_on}**` : `is currently **${o.status}**`}${when}.`
     + (o.tracking ? ` ${o.carrier} tracking number: ${o.tracking}.` : "");
 }
 
@@ -100,10 +104,14 @@ export class Engine {
   }
 
   handle(text: string, convId: string | null, name: string, email: string | null, clientId: string | null) {
+    const { store } = this;
     let id = convId, token: string | null = null;
     if (!id) {
-      token = this.store.machine.secret(24);
-      id = this.store.createConversation(name, email, undefined, token).id;
+      token = store.machine.secret(24);
+      // A browser that never got the answer sends its first message again without a chat id.
+      id = (clientId && clientId.length >= 32 && store.openedWith(clientId, store.now() - REOPEN)) || null;
+      if (id) store.updateConversation(id, { token_hash: digest(token) });
+      else id = store.createConversation(name, email, undefined, token).id;
     }
     return { ...this.turn(id, text, clientId), conversation_id: id, token };
   }
@@ -172,9 +180,10 @@ export class Engine {
   private ordersFor(nlu: Reading, email: string | null): Shown {
     let found = nlu.order_ids.map((id) => this.orders.get(id)).filter((o) => o !== undefined);
     if (!found.length && email && nlu.intent === "order_status") found = this.orders.forEmail(email).filter((o) => o.status !== "Cancelled").slice(0, 2);
-    return Object.fromEntries(found.map((o) => [o.id, o.email === email
-      ? { status: o.status, eta: o.eta, carrier: o.carrier, tracking: o.tracking, items: o.items.map((i) => i.name) }
-      : { status: o.status, eta: o.eta }]));
+    return Object.fromEntries(found.map((o) => [o.id, {
+      status: o.status, ...(o.delivered_at ? { eta: null, delivered_on: longDate(parse(o.delivered_at)) } : { eta: o.eta }),
+      ...(o.email === email && { carrier: o.carrier, tracking: o.tracking, items: o.items.map((i) => i.name) }),
+    }]));
   }
 
   private escalate(id: string, history: Message[], text: string, intent: string, h: Handover): Ticket {
@@ -198,7 +207,10 @@ export class Engine {
   /** One that needs a person gets a ticket if there is none yet. */
   confirmAction = (convId: string, actionId: string, staff: Staff | null = null) => this.store.tx(() => {
     const action = this.orders.confirm(this.store.get("conversations", convId)!, actionId, staff);
-    if (action.state === "pending") this.escalateManually(convId, "Refund needs approval", "high");
+    if (action.state === "pending") {
+      const ticket = this.escalateManually(convId, `${APPROVALS[action.kind]} needs approval`, "high");
+      if (ticket.priority === "low" || ticket.priority === "normal") this.store.updateTicket(ticket.id, { priority: "high" });
+    }
     return action;
   });
 

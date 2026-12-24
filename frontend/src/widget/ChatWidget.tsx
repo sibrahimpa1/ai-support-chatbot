@@ -1,12 +1,13 @@
-import { ArrowUp, BookOpen, ChevronLeft, MessageCircle, Package, RotateCcw, ShieldCheck, SquarePen, ThumbsDown, ThumbsUp, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowUp, BookOpen, ChevronLeft, MessageCircle, Package, RotateCcw, ShieldCheck, SquarePen, ThumbsDown, ThumbsUp, Undo2, UserRound, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, chatApi, uid, type Chat, type Message, type Offer } from "../api";
+import { ApiError, attemptFor, chatApi, type Chat, type Message, type Offer } from "../api";
 import { Mark } from "../Mark";
 import { RichText } from "../RichText";
 import { Avatar } from "../ui";
 import SelfService from "./SelfService";
 
 const STORAGE_KEY = "fernway-chat";
+const PREVIOUS_KEY = "fernway-chat-previous";
 const STARTERS: [string, LucideIcon][] = [["Where is my order?", Package], ["How do I return something?", RotateCcw], ["Talk to a person", UserRound]];
 const OFFER_LABEL: Record<Offer["kind"], string> = {
   cancel_order: "Cancel an order",
@@ -26,19 +27,19 @@ const WELCOME: Message = {
   meta: null,
 };
 
-export function savedChat(): Chat | null {
+export function savedChat(key = STORAGE_KEY): Chat | null {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
     return saved?.id && saved?.token ? saved : null;
   } catch {
     return null;
   }
 }
 
-function save(chat: Chat | null) {
+function save(chat: Chat | null, key = STORAGE_KEY) {
   try {
-    if (chat) localStorage.setItem(STORAGE_KEY, JSON.stringify(chat));
-    else localStorage.removeItem(STORAGE_KEY);
+    if (chat) localStorage.setItem(key, JSON.stringify(chat));
+    else localStorage.removeItem(key);
   } catch {
     /* storage unavailable (private mode, iframe sandbox) */
   }
@@ -60,7 +61,9 @@ interface Props {
 
 export default function ChatWidget({ mode = "floating", defaultOpen = false, question, onOpenChange }: Props) {
   const [open, setOpen] = useState(defaultOpen || mode === "embedded");
-  const [chat, setChat] = useState<Chat | null>(savedChat);
+  const [chat, setChat] = useState<Chat | null>(() => savedChat());
+  // A chat the team still has open, left by starting a new one.
+  const [previous, setPrevious] = useState<Chat | null>(() => savedChat(PREVIOUS_KEY));
   const [messages, setMessages] = useState<Message[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [waiting, setWaiting] = useState(false);
@@ -72,9 +75,11 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
   const scroller = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
-  // A message that failed is sent again under the same id, so it can never arrive twice.
-  const attempt = useRef({ text: "", id: "" });
+  const attempt = useRef({ content: "", id: "" });
   const last = useRef(0);
+  // Answers that arrive after the chat was changed belong to the old one.
+  const turn = useRef(0);
+  const busy = useRef(false);
 
   const merge = useCallback((incoming: Message[]) => {
     for (const m of incoming) last.current = Math.max(last.current, m.id);
@@ -85,9 +90,12 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
     });
   }, []);
 
-  const reset = useCallback(() => {
-    save(null);
-    setChat(null);
+  const reset = useCallback((next: Chat | null = null) => {
+    turn.current++;
+    busy.current = false;
+    save(next);
+    setChat(next);
+    setWaiting(false);
     setMessages([WELCOME]);
     setWithTeam(false);
     setAgent(null);
@@ -98,14 +106,17 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
   }, []);
 
   const sync = useCallback(async () => {
-    if (!chat) return;
+    // While an answer is on its way, that request brings the new messages.
+    if (!chat || busy.current) return;
+    const mine = turn.current;
     try {
       const res = await chatApi.messages(chat, last.current);
+      if (mine !== turn.current || busy.current) return;
       merge(res.messages);
       setWithTeam(res.status === "escalated");
       setAgent(res.agent);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) reset();
+      if (mine === turn.current && e instanceof ApiError && e.status === 404) reset();
     }
   }, [chat, merge, reset]);
 
@@ -138,7 +149,9 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
   async function send(text: string) {
     const content = text.trim();
     if (!content || waiting) return;
-    if (attempt.current.text !== content) attempt.current = { text: content, id: uid() };
+    attempt.current = attemptFor(attempt.current, content);
+    const mine = turn.current;
+    busy.current = true;
     setInput("");
     setError(null);
     const local: Message = { ...WELCOME, id: -Date.now(), role: "user", content };
@@ -146,7 +159,8 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
     setWaiting(true);
     try {
       const res = await chatApi.send(content, chat, attempt.current.id);
-      attempt.current = { text: "", id: "" };
+      if (mine !== turn.current) return;
+      attempt.current = { content: "", id: "" };
       if (res.token) {
         const opened = { id: res.conversation_id, token: res.token };
         setChat(opened);
@@ -156,6 +170,7 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
       merge([res.user_message, ...(res.reply ? [res.reply] : [])]);
       setWithTeam(res.escalated);
     } catch (e) {
+      if (mine !== turn.current) return;
       setMessages((prev) => prev.filter((m) => m.id !== local.id));
       setInput(content);
       if (e instanceof ApiError && e.status === 404) {
@@ -163,7 +178,21 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
         setError("This chat has ended. Send your message again to start a new one.");
       } else setError((e as Error).message);
     }
+    busy.current = false;
     setWaiting(false);
+  }
+
+  function startNew() {
+    if (withTeam && chat) {
+      setPrevious(chat);
+      save(chat, PREVIOUS_KEY);
+    }
+    reset();
+  }
+  function goBack() {
+    reset(previous);
+    setPrevious(null);
+    save(null, PREVIOUS_KEY);
   }
 
   async function askForPerson() {
@@ -218,7 +247,7 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
           {!service && <p className="text-xs">{withTeam ? "Support team" : "Virtual assistant"}</p>}
         </div>
         {!service && chat && (
-          <button className="btn btn-clear btn-icon border-transparent bg-transparent" title="New chat" aria-label="New chat" onClick={reset}>
+          <button className="btn btn-clear btn-icon border-transparent bg-transparent" title="New chat" aria-label="New chat" onClick={startNew}>
             <SquarePen size={18} />
           </button>
         )}
@@ -248,6 +277,9 @@ export default function ChatWidget({ mode = "floating", defaultOpen = false, que
             </div>
             {messages.length === 1 && !waiting && (
               <div className="mt-4 ml-9 flex flex-col items-start gap-2">
+                {previous && !chat && (
+                  <button className="btn btn-primary rounded-full" onClick={goBack}><Undo2 size={16} aria-hidden="true" /> Back to the team chat</button>
+                )}
                 {STARTERS.map(([q, Icon]) => (
                   <button key={q} className="btn rounded-full border-accent/25 text-accent-ink hover:bg-soft" onClick={() => send(q)}><Icon size={16} aria-hidden="true" /> {q}</button>
                 ))}

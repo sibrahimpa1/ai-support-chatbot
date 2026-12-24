@@ -87,8 +87,16 @@ class AnthropicProvider:
             f"<customer_message>\n{escape(request.message, quote=False)}\n</customer_message>"
         )
 
+    @staticmethod
+    def _earlier(request: GenerationRequest) -> list[dict[str, str]]:
+        """The last turns, starting with a customer's. Their tags are escaped like the new message's."""
+        turns = request.history[-10:]
+        while turns and turns[0]["role"] != "user":
+            turns = turns[1:]
+        return [t | {"content": escape(t["content"], quote=False)} if t["role"] == "user" else t for t in turns]
+
     def generate(self, request: GenerationRequest) -> GenerationResult:
-        messages = [*request.history[-10:], {"role": "user", "content": self._user_turn(request)}]
+        messages = [*self._earlier(request), {"role": "user", "content": self._user_turn(request)}]
         try:
             response = self.client.messages.create(
                 model=self.model,
@@ -123,6 +131,8 @@ class AnthropicProvider:
         text = next((b.text for b in response.content if b.type == "text"), "")
         try:
             data = json.loads(text)
+            if not data["answer"].strip():
+                raise ValueError("empty answer")
             offered = {r.chunk.id for r in request.context}
             return GenerationResult(
                 answer=data["answer"].strip(),

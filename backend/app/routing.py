@@ -37,7 +37,7 @@ def rank(ticket: dict[str, Any], people: list[dict[str, Any]], load: dict[int, f
         skilled = ticket["category"] in p["skills"]
         if p["status"] != "available":
             why, fits = "Away", False
-        elif used + cost > p["capacity"]:
+        elif used and used + cost > p["capacity"]:  # an urgent ticket counts double, but one always fits
             why, fits = f"Full, {used:g} of {p['capacity']}", False
         else:
             why = f"{'Has the skill' if skilled else 'Other skills'}, load {used:g} of {p['capacity']}"

@@ -456,6 +456,57 @@ def inbox(r: Recording) -> None:
     r.everything()
 
 
+def edges(r: Recording) -> None:
+    """Retries, requests that wait for a decision and changes confirmed out of order."""
+    r.sign_in(1)
+    again = "3f0c2c1e-8a55-4b0e-9d6a-0c9f3a1b7e42"
+    for wait in (0, 2, 601):
+        r.tick(wait)
+        lost = Visitor(r)
+        lost.say("I want to talk to a human", client_id=again)
+        lost.get("messages")
+    # An address change that waits, on a ticket that was not urgent.
+    sam = Visitor(r)
+    sam.say("agent please")
+    ticket = f"/api/tickets/{sam.post('escalate')['ticket_id']}"
+    r("PATCH", ticket, {"priority": "low"})
+    for i in range(6):
+        Visitor(r).say("Hi")
+        lost.post("verify", {"order_id": "FW-10235", "email": f"guess{i}@example.com"})
+    sam.verify("FW-10235", "sam@example.com")
+    office = {**HOME, "line1": "9 Office Park"}
+    first, second = (sam.act("FW-10235", "change_address", confirm=False, address=a) for a in (HOME, office))
+    sam.post(f"actions/{second['id']}/confirm")
+    sam.post(f"actions/{first['id']}/confirm")
+    r.get("/api/tickets")
+    r("PATCH", ticket, {"status": "resolved"})
+    r.post("/api/tickets/bulk", {"ids": [int(ticket.split("/")[-1])], "status": "resolved"})
+    r.post(f"/api/actions/{first['id']}/decision", {"approve": True})
+    for a in (second, first, second):
+        r.post(f"/api/actions/{a['id']}/reverse")
+    r("PATCH", ticket, {"status": "resolved"})
+    # Refunds that together pass an agent's limit.
+    alex = Visitor(r)
+    alex.say("agent please, it's about FW-10234", customer_email="alex@example.com")
+    ticket = f"/api/tickets/{alex.post('escalate')['ticket_id']}"
+    r.get(f"{ticket}/context")
+    r.sign_in(2)
+    for amount in (15000, 5000, 4900):
+        r.post(f"{ticket}/actions", {"order_id": "FW-10234", "kind": "refund", "reason": "goodwill", "amount": amount})
+    for _ in range(2):
+        r.post(f"{ticket}/actions", {"order_id": "FW-10241", "kind": "refund", "reason": "goodwill", "amount": 700, "client_id": again})
+    waiting = next(a for a in r.get(f"{ticket}/context")["actions"] if a["state"] == "pending")
+    for person in (3, 1):
+        r.sign_in(person)
+        r.post(f"/api/actions/{waiting['id']}/decision", {"approve": True})
+    # One place for one ticket still takes an urgent one.
+    for person in (2, 3, 4):
+        r("PATCH", f"/api/team/{person}", {"capacity": 1})
+    for text in ("this is ridiculous!!!", "worst service ever, never again", "I am furious"):
+        Visitor(r).say(text)
+    r.everything()
+
+
 def incident_flow(r: Recording) -> None:
     r.sign_in(3)
     found = r.get("/api/incidents")
@@ -708,6 +759,7 @@ def main() -> None:
         ("order-actions", order_actions, MONDAY + day, True),
         ("staff-actions", staff_actions, MONDAY + 2 * day, True),
         ("inbox", inbox, MONDAY + 3 * day, True),
+        ("edges", edges, MONDAY + 4 * day, True),
         ("incidents", incident_flow, MONDAY, True),
         ("knowledge", knowledge_flow, MONDAY + 5 * day, True),
         ("rate-limits", rate_limits, MONDAY, False),

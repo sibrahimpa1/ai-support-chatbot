@@ -3,7 +3,7 @@ import { DAY, iso } from "./clock";
 import { data, type Chunk } from "./data";
 import { cluster, dot, Retriever, sum, vector, type Hit } from "./language";
 import { chars, digest, escapeRegex, regex, strip } from "./python";
-import { conflict, desc, missing, type Staff, type Store, type Version } from "./store";
+import { conflict, desc, missing, refused, type Staff, type Store, type Version } from "./store";
 
 const PRIVATE = data.private.map(([p, ignoreCase, label]) => [regex(p, ignoreCase ? "gi" : "g"), label] as const);
 const GREETING = regex(data.greeting, "i");
@@ -137,6 +137,7 @@ export class Knowledge {
   restore(id: string, version: number, by: Staff, reason: string) {
     const old = this.history(id).find((v) => v.version === version);
     if (!old) throw missing("Version not found");
+    if (old.removed) throw refused("This version is a removal. Remove the article instead.");
     return this.publish({ id, source: old.source, title: old.title, text: old.text, removed: Boolean(old.removed) }, by, [], null, reason, "article.restored");
   }
   remove(id: string, by: Staff, reason: string) {

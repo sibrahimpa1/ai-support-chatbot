@@ -92,6 +92,7 @@ INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client
     ON messages(conversation_id, client_id) WHERE client_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_messages_sent ON messages(client_id) WHERE client_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tickets_conv ON tickets(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_created ON conversations(created_at);
 """
@@ -138,15 +139,18 @@ class Store:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self.add_schema(SCHEMA)
         for table, columns in ADDED_COLUMNS.items():
-            have = {r["name"] for r in self.query(f"PRAGMA table_info({table})")}
-            for name, kind in columns.items():
-                if name not in have:
-                    self.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+            self.add_columns(table, columns)
         self.add_schema(INDEXES)
 
     def add_schema(self, script: str) -> None:
         with self._lock:
             self._conn.executescript(script)
+
+    def add_columns(self, table: str, columns: dict[str, str]) -> None:
+        have = {r["name"] for r in self.query(f"PRAGMA table_info({table})")}
+        for name, kind in columns.items():
+            if name not in have:
+                self.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
     def close(self) -> None:
         with self._lock:
@@ -292,6 +296,14 @@ class Store:
                        (conv_id, client_id))
         return self._message(row) if row else None
 
+    def opened_with(self, client_id: str, since: datetime) -> str | None:
+        """The recent chat whose first message carried this id."""
+        row = self.one("SELECT conversation_id, id FROM messages WHERE client_id = ? AND created_at >= ?"
+                       " ORDER BY id LIMIT 1", (client_id, iso(since)))
+        earlier = row and self.one("SELECT 1 FROM messages WHERE conversation_id = ? AND id < ? AND role = 'user'",
+                                   (row["conversation_id"], row["id"]))
+        return row["conversation_id"] if row and not earlier else None
+
     # Tickets ---------------------------------------------------------------
 
     _TICKET = (
@@ -387,7 +399,7 @@ class Store:
             for r in self.query(
                 "SELECT DISTINCT conversation_id FROM tickets WHERE created_at >= ?", (since,)
             )
-        }
+        } & {c["id"] for c in convs}  # an older chat can get a ticket today
         automated = total - len(escalated_ids)
 
         bot = self.query(
@@ -403,8 +415,8 @@ class Store:
             delta = datetime.fromisoformat(end) - datetime.fromisoformat(start)
             return delta.total_seconds() / 60
 
-        first_reply = [m for t in tickets if (m := minutes(t["created_at"], t["first_agent_reply_at"]))]
-        resolution = [m for t in tickets if (m := minutes(t["created_at"], t["resolved_at"]))]
+        first_reply = [m for t in tickets if (m := minutes(t["created_at"], t["first_agent_reply_at"])) is not None]
+        resolution = [m for t in tickets if (m := minutes(t["created_at"], t["resolved_at"])) is not None]
         rated = [c["csat"] for c in convs if c["csat"] is not None]
 
         daily: dict[str, dict[str, Any]] = {}

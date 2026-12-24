@@ -7,13 +7,14 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
 from app import sla
-from app.actions import ActionError
+from app.actions import ActionError, describe
 from app.auth import COOKIE, SESSION_HOURS, Accounts
 from app.config import BASE_DIR, Settings, get_settings
 from app.engine import INTENT_SOURCES, SupportEngine
@@ -116,6 +117,7 @@ class ActionRequest(BaseModel):
     items: list[int] = Field(default=[], max_length=50)
     address: Address | None = None
     amount: int | None = Field(default=None, ge=1, le=1_000_000)  # cents, staff goodwill only
+    client_id: ClientId | None = None  # sent again with a retry, so a credit is never given twice
 
     def params(self) -> dict[str, Any]:
         if self.kind == "refund":
@@ -242,6 +244,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if type(exc) is not LookupError:  # a KeyError or IndexError is a bug, not a 404
             raise exc
         return JSONResponse({"detail": str(exc)}, 404)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, exc: RequestValidationError):
+        # Without the input: broken text in it cannot be sent back.
+        return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]}, 422)
+
+    @app.exception_handler(OverflowError)
+    async def too_large(_: Request, exc: OverflowError):
+        return JSONResponse({"detail": "Number is too large"}, 422)
 
     # Dependencies -----------------------------------------------------------
 
@@ -465,7 +476,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def ticket_view(ticket: dict[str, Any], viewers: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         if viewers is None:
             viewers = engine().router.present()
-        return ticket | {"sla": sla.state(ticket, utcnow()),
+        return ticket | {"approvals": engine().actions.waiting_by_chat().get(ticket["conversation_id"], 0),
+                         "sla": sla.state(ticket, utcnow()),
                          "viewers": [v for v in viewers if v["ticket_id"] == ticket["id"]]}
 
     @app.get("/api/conversations")
@@ -514,6 +526,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         conv_id = ticket["conversation_id"]
         log_detail = ", ".join(f"{k}: {v}" for k, v in fields.items())
         if fields.get("status") == "resolved":
+            if waiting := engine().actions.waiting(conv_id):
+                raise Conflict(f"{describe(waiting[0])} is still waiting for a decision")
             fields["resolved_at"] = iso(utcnow())
             store().update_conversation(conv_id, status="closed")
             store().add_message(conv_id, "system", "The support team marked this conversation as resolved.")
@@ -624,11 +638,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         found[oid] = o
         earlier = store().query(
             "SELECT id, intent, status, created_at FROM conversations WHERE customer_email = ?"
-            " AND id != ? ORDER BY created_at DESC LIMIT 5", (conv["customer_email"], conv["id"])
-        ) if conv["customer_email"] else []
+            " AND id != ? ORDER BY created_at DESC LIMIT 5", (conv["verified_email"], conv["id"])
+        ) if conv["verified_email"] else []
         return {
             "verified": email is not None,
-            "orders": [order_view(conv, o, member["role"]) | {"mine": o["email"] == conv["customer_email"]}
+            "orders": [order_view(conv, o, member["role"]) | {"mine": o["email"] == conv["verified_email"]}
                        for o in found.values()],
             "actions": [action_view(a, internal=True) for a in engine().actions.for_conversation(conv["id"])],
             "earlier": earlier,
@@ -651,7 +665,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(404, "Order not found")
             return engine().actions.evaluate(conv, order, body.kind, body.params(), member["role"]).as_dict()
         with store().tx():
-            quoted = engine().actions.quote(conv, body.order_id, body.kind, body.params(), member)
+            if body.client_id and (sent := engine().actions.sent(conv["id"], member["id"], body.client_id)):
+                return action_view(sent, internal=True)
+            quoted = engine().actions.quote(conv, body.order_id, body.kind, body.params(), member, body.client_id)
             return action_view(engine().confirm_action(conv, quoted["id"], member), internal=True)
 
     @app.post("/api/actions/{action_id}/decision")
@@ -810,6 +826,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with store().tx():
             view, open_tickets = engine().incidents.resolve(incident_id, body.message, member["name"])
             for ticket_id in open_tickets if body.close_tickets else []:
+                if engine().actions.waiting(ticket_or_404(ticket_id)["conversation_id"]):
+                    continue  # a refund on it still needs a decision
                 set_ticket(ticket_id, {"status": "resolved"}, member)
             engine().router.drain()
         return engine().incidents.view(engine().incidents.get(incident_id)) if body.close_tickets else view
@@ -822,6 +840,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str):
             if path.startswith("api/"):
+                raise HTTPException(404, "Not found")
+            if "\0" in path:
                 raise HTTPException(404, "Not found")
             file = (root / path).resolve()
             if path and file.is_file() and root in file.parents:

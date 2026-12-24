@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS verifications (
     conversation_id TEXT NOT NULL REFERENCES conversations(id),
     order_id TEXT NOT NULL,
     email TEXT,                 -- NULL when the details did not match any order
+    asked TEXT,                 -- digest of the address that was typed
     code_hash TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     used INTEGER NOT NULL DEFAULT 0,
@@ -56,7 +57,9 @@ CREATE TABLE IF NOT EXISTS actions (
     note TEXT,
     before TEXT,                         -- what a reversal restores
     created_at TEXT NOT NULL,
-    executed_at TEXT
+    executed_at TEXT,
+    position INTEGER,                    -- the order in which actions were executed
+    client_id TEXT                       -- idempotency key of a staff request
 );
 CREATE INDEX IF NOT EXISTS idx_actions_conv ON actions(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_actions_email ON actions(email, state);
@@ -65,7 +68,9 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 CODE_MINUTES = 10
 CODE_ATTEMPTS = 5
-SENDS_PER_ORDER = 5  # per hour, so nobody can flood a stranger's inbox with codes
+# Per hour, for one order and one typed address: nobody can flood an inbox with codes, and
+# wrong guesses by a stranger do not use up the owner's tries.
+SENDS_PER_ORDER = 5
 VERIFIED_MINUTES = 20
 QUOTE_MINUTES = 10
 
@@ -85,6 +90,8 @@ class Actions:
     def __init__(self, store: Store, orders: OrderBook, demo: bool = False):
         self.store, self.orders, self.demo = store, orders, demo
         store.add_schema(SCHEMA)
+        store.add_columns("verifications", {"asked": "TEXT"})
+        store.add_columns("actions", {"position": "INTEGER", "client_id": "TEXT"})
 
     # Limits -----------------------------------------------------------------
 
@@ -110,7 +117,7 @@ class Actions:
         since = iso(utcnow() - timedelta(hours=1))
         with self.store.tx():
             sent = self.store.one("SELECT COUNT(*) AS n FROM verifications WHERE order_id = ?"
-                                  " AND created_at > ?", (order_id, since))["n"]
+                                  " AND asked = ? AND created_at > ?", (order_id, digest(email), since))["n"]
             if sent >= SENDS_PER_ORDER:
                 raise ActionError("Too many codes were requested for this order. Try again in an hour.")
             order = self.orders.get(order_id)
@@ -118,9 +125,10 @@ class Actions:
             code = f"{secrets.randbelow(10**6):06d}"
             vid = secrets.token_hex(8)
             self.store.execute(
-                "INSERT INTO verifications (id, conversation_id, order_id, email, code_hash, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (vid, conv_id, order_id, email if matches else None, digest(vid + code), iso(utcnow())),
+                "INSERT INTO verifications (id, conversation_id, order_id, email, asked, code_hash, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (vid, conv_id, order_id, email if matches else None, digest(email), digest(vid + code),
+                 iso(utcnow())),
             )
             if matches:
                 self.store.execute("INSERT INTO outbox (to_email, subject, created_at) VALUES (?, ?, ?)",
@@ -225,8 +233,23 @@ class Actions:
                                 " ('quoted', 'expired') ORDER BY created_at DESC", (conv_id,))
         return [self._get(r["id"]) for r in rows]
 
+    def sent(self, conv_id: str, staff_id: int, client_id: str) -> dict[str, Any] | None:
+        row = self.store.one("SELECT id FROM actions WHERE conversation_id = ? AND requested_by_id = ?"
+                             " AND client_id = ?", (conv_id, staff_id, client_id))
+        return self._get(row["id"]) if row else None
+
+    def waiting(self, conv_id: str) -> list[dict[str, Any]]:
+        """Requests of this chat that a person still has to decide."""
+        rows = self.store.query("SELECT id FROM actions WHERE conversation_id = ? AND state = 'pending'"
+                                " ORDER BY rowid", (conv_id,))
+        return [self._get(r["id"]) for r in rows]
+
+    def waiting_by_chat(self) -> dict[str, int]:
+        return {r["conversation_id"]: r["n"] for r in self.store.query(
+            "SELECT conversation_id, COUNT(*) AS n FROM actions WHERE state = 'pending' GROUP BY conversation_id")}
+
     def quote(self, conv: dict[str, Any], order_id: str, kind: str, params: dict[str, Any],
-              staff: dict[str, Any] | None = None) -> dict[str, Any]:
+              staff: dict[str, Any] | None = None, client_id: str | None = None) -> dict[str, Any]:
         actor = staff["role"] if staff else "customer"
         order = self.orders.get(order_id)
         if order is None or (staff is None and self.verified_email(conv) != order["email"]):
@@ -237,11 +260,11 @@ class Actions:
         action_id = secrets.token_hex(8)
         self.store.execute(
             "INSERT INTO actions (id, conversation_id, order_id, email, kind, params, amount, state,"
-            " decision, requested_by, requested_by_id, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 'quoted', ?, ?, ?, ?)",
+            " decision, requested_by, requested_by_id, created_at, client_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'quoted', ?, ?, ?, ?, ?)",
             (action_id, conv["id"], order_id, order["email"], kind, json.dumps(params), decision.amount,
              json.dumps(decision.as_dict()), staff["name"] if staff else "customer",
-             staff["id"] if staff else None, iso(utcnow())),
+             staff["id"] if staff else None, iso(utcnow()), client_id),
         )
         return self._get(action_id)
 
@@ -287,6 +310,10 @@ class Actions:
                 self.store.log(staff["name"], "action.declined", action["order_id"], describe(action))
                 return self._get(action_id)
             order = self.orders.get(action["order_id"])
+            # Other refunds may have gone through since the request was made.
+            if (staff["role"] != "lead" and action["kind"] == "refund"
+                    and order["refunded"] + action["amount"] > self.limits().agent_refund):
+                raise ActionError("Only a team lead can decide this")
             conv = self.store.get_conversation(action["conversation_id"])
             # The person decides on limits and timing. Hard facts still have to hold.
             decision = self.evaluate(conv, order, action["kind"], action["params"], "lead", action_id)
@@ -304,7 +331,8 @@ class Actions:
             order = self.orders.get(action["order_id"])
             current = "Cancelled" if action["kind"] == "cancel_order" else "Processing"
             later = self.store.one("SELECT 1 FROM actions WHERE order_id = ? AND state = 'executed'"
-                                   " AND rowid > (SELECT rowid FROM actions WHERE id = ?)",
+                                   " AND COALESCE(position, rowid) >"
+                                   " (SELECT COALESCE(position, rowid) FROM actions WHERE id = ?)",
                                    (order["id"], action_id))
             if order["status"] != current or later:
                 raise ActionError("The order moved on, so this cannot be undone")
@@ -330,7 +358,10 @@ class Actions:
             self.orders.update(order, address=action["params"]["address"], address_changed_at=iso(utcnow()))
         else:
             self.orders.update(order, refunded=order["refunded"] + action["amount"])
+        # Quotes are often confirmed in another order than they were made, and undo needs the real one.
+        last = self.store.one("SELECT MAX(COALESCE(position, rowid)) AS n FROM actions")["n"]
         fields: dict[str, Any] = {"state": "executed", "executed_at": iso(utcnow()), "decided_by": by,
+                                  "position": last + 1,
                                   "before": json.dumps(before) if before else None}
         if decision:
             fields["decision"] = json.dumps(decision.as_dict())

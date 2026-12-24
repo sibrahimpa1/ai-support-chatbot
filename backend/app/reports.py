@@ -18,12 +18,13 @@ def _share(part: int, whole: int) -> float | None:
 def _summary(chats: list[dict[str, Any]], tickets: dict[str, dict[str, Any]]) -> dict[str, Any]:
     handed = [tickets[c["id"]] for c in chats if c["id"] in tickets]
     answered = [t for t in handed if t["reply_minutes"] is not None]
+    due = [t for t in handed if t["on_time"] is not None]
     rated = [c for c in chats if c["csat"] is not None]
     return {
         "chats": len(chats),
         "solved_by_bot": _share(len(chats) - len(handed), len(chats)),
         "first_reply": round(median(t["reply_minutes"] for t in answered)) if answered else None,
-        "on_time": _share(sum(t["on_time"] for t in answered), len(answered)),
+        "on_time": _share(sum(t["on_time"] for t in due), len(due)),
         "helpful": _share(sum(c["csat"] >= 4 for c in rated), len(rated)),
         "ratings": len(rated),
     }
@@ -34,12 +35,15 @@ def report(store: Store, days: int) -> dict[str, Any]:
     start, before = now - timedelta(days=days), now - timedelta(days=2 * days)
     chats = store.query("SELECT id, intent, csat, created_at FROM conversations WHERE created_at >= ?", (iso(before),))
     tickets: dict[str, dict[str, Any]] = {}
-    for t in store.query("SELECT conversation_id, priority, assignee, created_at, first_agent_reply_at, reason"
+    for t in store.query("SELECT conversation_id, priority, assignee, created_at, first_agent_reply_at, resolved_at"
                          " FROM tickets WHERE created_at >= ? ORDER BY id DESC", (iso(before),)):
         replied = t["first_agent_reply_at"]
         # Opening hours only: a chat from Saturday night is not 30 hours late on Monday.
         t["reply_minutes"] = sla.minutes_between(parse(t["created_at"]), parse(replied)) if replied else None
-        t["on_time"] = replied is not None and t["reply_minutes"] <= sla.REPLY[t["priority"]]
+        # A ticket nobody answered is late once its target has passed. Until then it does not count.
+        end = parse(replied or t["resolved_at"] or iso(now))
+        in_time = sla.minutes_between(parse(t["created_at"]), end) <= sla.REPLY[t["priority"]]
+        t["on_time"] = None if in_time and not replied else in_time
         tickets[t["conversation_id"]] = t
 
     current = [c for c in chats if parse(c["created_at"]) >= start]
@@ -57,8 +61,13 @@ def report(store: Store, days: int) -> dict[str, Any]:
     people: dict[str, list] = defaultdict(list)
     for c in current:
         t = tickets.get(c["id"])
-        if t and t["assignee"] and t["reply_minutes"] is not None:
+        if t and t["assignee"] and t["on_time"] is not None:
             people[t["assignee"]].append(t)
+
+    def person(name: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        waits = [t["reply_minutes"] for t in rows if t["reply_minutes"] is not None]
+        return {"name": name, "tickets": len(rows), "first_reply": round(median(waits)) if waits else None,
+                "on_time": _share(sum(t["on_time"] for t in rows), len(rows))}
 
     money = store.one(
         "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total,"
@@ -71,8 +80,6 @@ def report(store: Store, days: int) -> dict[str, Any]:
         "daily": [{"date": d} | v for d, v in daily.items()],
         "topics": sorted(({"topic": k} | _summary(v, tickets) for k, v in by_topic.items()),
                          key=lambda r: -r["chats"]),
-        "team": sorted(({"name": k, "tickets": len(v), "first_reply": round(median(t["reply_minutes"] for t in v)),
-                         "on_time": _share(sum(t["on_time"] for t in v), len(v))} for k, v in people.items()),
-                       key=lambda r: -r["tickets"]),
+        "team": sorted((person(k, v) for k, v in people.items()), key=lambda r: -r["tickets"]),
         "refunds": money,
     }

@@ -3,7 +3,8 @@ import { DAY, iso, minutesBetween, parse, REPLY } from "./clock";
 import { round } from "./python";
 import type { Conversation, Store, TicketRow } from "./store";
 
-type Timed = TicketRow & { minutes: number | null; onTime: boolean };
+/** `onTime` is null while the target has not passed and nobody replied. */
+type Timed = TicketRow & { minutes: number | null; onTime: boolean | null };
 const share = (part: number, whole: number) => (whole ? round(part / whole, 3) : null);
 
 function median(values: number[]): number {
@@ -15,12 +16,13 @@ function median(values: number[]): number {
 function summary(chats: Conversation[], tickets: Map<string, Timed>) {
   const handed = chats.flatMap((c) => tickets.get(c.id) ?? []);
   const answered = handed.filter((t) => t.minutes !== null);
+  const due = handed.filter((t) => t.onTime !== null);
   const rated = chats.filter((c) => c.csat !== null);
   return {
     chats: chats.length,
     solved_by_bot: share(chats.length - handed.length, chats.length),
     first_reply: answered.length ? round(median(answered.map((t) => t.minutes!))) : null,
-    on_time: share(answered.filter((t) => t.onTime).length, answered.length),
+    on_time: share(due.filter((t) => t.onTime).length, due.length),
     helpful: share(rated.filter((c) => c.csat! >= 4).length, rated.length),
     ratings: rated.length,
   };
@@ -42,7 +44,8 @@ export function report(store: Store, days: number) {
     if (t.created_at < before) continue;
     // Opening hours only: a chat from Saturday night is not 30 hours late on Monday.
     const minutes = t.first_agent_reply_at ? minutesBetween(parse(t.created_at), parse(t.first_agent_reply_at)) : null;
-    tickets.set(t.conversation_id, { ...t, minutes, onTime: minutes !== null && minutes <= REPLY[t.priority] });
+    const inTime = minutesBetween(parse(t.created_at), parse(t.first_agent_reply_at ?? t.resolved_at ?? iso(now))) <= REPLY[t.priority];
+    tickets.set(t.conversation_id, { ...t, minutes, onTime: inTime && minutes === null ? null : inTime });
   }
   const current = chats.filter((c) => parse(c.created_at) >= start);
   const daily = new Map(Array.from({ length: days }, (_, i) => [iso(now - (days - 1 - i) * DAY).slice(0, 10), { bot: 0, team: 0 }]));
@@ -50,7 +53,7 @@ export function report(store: Store, days: number) {
     const day = daily.get(c.created_at.slice(0, 10));
     if (day) day[tickets.has(c.id) ? "team" : "bot"]++;
   }
-  const answered = current.flatMap((c) => tickets.get(c.id) ?? []).filter((t) => t.assignee && t.minutes !== null);
+  const due = current.flatMap((c) => tickets.get(c.id) ?? []).filter((t) => t.assignee && t.onTime !== null);
   const refunds = store.all("actions").filter((a) => a.state === "executed" && a.kind === "refund" && a.executed_at! >= iso(start));
   return {
     days,
@@ -58,9 +61,10 @@ export function report(store: Store, days: number) {
     before: summary(chats.filter((c) => parse(c.created_at) < start), tickets),
     daily: [...daily].map(([date, v]) => ({ date, ...v })),
     topics: group(current, (c) => c.intent || "other").map(([topic, v]) => ({ topic, ...summary(v, tickets) })).sort((a, b) => b.chats - a.chats),
-    team: group(answered, (t) => t.assignee!).map(([name, v]) => ({
-      name, tickets: v.length, first_reply: round(median(v.map((t) => t.minutes!))), on_time: share(v.filter((t) => t.onTime).length, v.length),
-    })).sort((a, b) => b.tickets - a.tickets),
+    team: group(due, (t) => t.assignee!).map(([name, v]) => {
+      const waits = v.flatMap((t) => t.minutes ?? []);
+      return { name, tickets: v.length, first_reply: waits.length ? round(median(waits)) : null, on_time: share(v.filter((t) => t.onTime).length, v.length) };
+    }).sort((a, b) => b.tickets - a.tickets),
     refunds: { n: refunds.length, total: refunds.reduce((a, r) => a + r.amount, 0), automatic: refunds.filter((r) => r.decided_by === "policy").length },
   };
 }

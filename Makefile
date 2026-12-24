@@ -19,9 +19,9 @@ api:
 web:
 	cd frontend && npm run dev
 
-test:  ## Backend tests + frontend type-check and build
+test:  ## Backend and frontend tests, type-check and build
 	cd backend && uv run pytest -q
-	cd frontend && npm run build
+	cd frontend && npm test && npm run build
 
 demo:  ## Build the static live demo into frontend/demo-dist and compare it with the server
 	cd backend && uv run python -m demo.export && uv run python -m demo.record

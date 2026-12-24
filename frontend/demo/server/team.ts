@@ -11,7 +11,7 @@ function rank(ticket: Ticket, people: Staff[], load: Map<number, number>): Candi
   const rows = people.map((p) => {
     const used = load.get(p.id) ?? 0;
     const skilled = p.skills.includes(ticket.category ?? "");
-    const fits = p.status === "available" && used + cost <= p.capacity;
+    const fits = p.status === "available" && (!used || used + cost <= p.capacity); // An urgent ticket counts double, but one always fits.
     const why = p.status !== "available" ? "Away" : fits ? `${skilled ? "Has the skill" : "Other skills"}, load ${used} of ${p.capacity}` : `Full, ${used} of ${p.capacity}`;
     return { staff_id: p.id, name: p.name, fits, skilled, load: used, why };
   });

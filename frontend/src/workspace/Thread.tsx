@@ -1,8 +1,9 @@
 import { ArrowLeft, Check, ChevronDown, Lock, RotateCcw, SendHorizontal, Sparkles } from "lucide-react";
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
-import { ApiError, api, uid, type Message, type Priority, type Ticket, type Viewer } from "../api";
-import { clock, firstName, percent, topic } from "../format";
+import { ApiError, api, attemptFor, type Message, type Priority, type Ticket, type Viewer } from "../api";
+import { clock, firstName, percent, sameDay, topic } from "../format";
 import { RichText } from "../RichText";
+import { useSession } from "../session";
 import { Avatar, Failed, Loading, usePolling, useToast } from "../ui";
 import { AssignMenu } from "./Inbox";
 
@@ -112,7 +113,7 @@ const Thread = forwardRef<ThreadHandle, Props>(function Thread({ conversationId,
         <ol className="mx-auto max-w-2xl space-y-5">
           {data.messages.map((m, i) => (
             <Fragment key={m.id}>
-              {newDay(data.messages[i - 1], m) && (
+              {i > 0 && !sameDay(data.messages[i - 1].created_at, m.created_at) && (
                 <li className="flex items-center gap-3 text-xs text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">{new Date(m.created_at).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</li>
               )}
               <Bubble message={m} customer={data.customer_name} />
@@ -144,8 +145,6 @@ const Thread = forwardRef<ThreadHandle, Props>(function Thread({ conversationId,
   );
 });
 export default Thread;
-
-const newDay = (a: Message | undefined, b: Message) => a != null && a.created_at.slice(0, 10) !== b.created_at.slice(0, 10);
 
 function Bubble({ message: m, customer }: { message: Message; customer: string }) {
   if (m.role === "system") return <li className="mx-auto w-fit max-w-full rounded-2xl bg-ink/5 px-3.5 py-1 text-center text-xs text-muted">{m.content}</li>;
@@ -188,14 +187,18 @@ const Composer = forwardRef<ThreadHandle, {
   onConflict: () => void;
 }>(function Composer({ ticket, others, lastSeen, onTyping, onSent, onConflict }, ref) {
   const [mode, setMode] = useState<"reply" | "note">("reply");
-  const key = `${ticket.id}:${mode}`;
-  // Unsent text survives moving to another ticket and back.
+  const { staff } = useSession();
+  // Unsent text survives moving to another ticket and back, for the person who wrote it.
+  const keyFor = (m: "reply" | "note") => `${staff.id}:${ticket.id}:${m}`;
+  const key = keyFor(mode);
   const [text, setText] = useState(drafts.get(key) ?? "");
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [replaced, setReplaced] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const attempt = useRef(uid());
+  const attempt = useRef({ content: "", id: "" });
 
   const write = (value: string) => {
     setText(value);
@@ -204,45 +207,53 @@ const Composer = forwardRef<ThreadHandle, {
   };
   const change = (next: "reply" | "note") => {
     setMode(next);
-    setText(drafts.get(`${ticket.id}:${next}`) ?? "");
+    setText(drafts.get(keyFor(next)) ?? "");
     setSource(null);
+    setReplaced(null);
     box.current?.focus();
   };
 
   async function draft() {
-    setBusy(true);
+    if (sending || drafting) return;
+    setDrafting(true);
     setProblem(null);
     try {
       const d = await api.draft(ticket.id);
+      const typed = drafts.get(keyFor("reply")) ?? "";
+      setReplaced(typed.trim() && typed !== d.content ? typed : null);
       setMode("reply");
       setText(d.content);
-      drafts.set(`${ticket.id}:reply`, d.content);
+      drafts.set(keyFor("reply"), d.content);
       setSource(d.sources.length ? `From “${d.sources.join("”, “")}”` : "No matching article");
       box.current?.focus();
     } catch (e) {
       setProblem((e as Error).message);
     }
-    setBusy(false);
+    setDrafting(false);
   }
   useImperativeHandle(ref, () => ({ focus: change, draft }));
 
   async function send() {
     const content = text.trim();
-    if (!content || busy) return;
-    setBusy(true);
+    if (!content || sending) return;
+    setSending(true);
     setProblem(null);
     try {
       if (mode === "note") await api.note(ticket.id, content);
-      else await api.reply(ticket.id, content, lastSeen, attempt.current);
-      attempt.current = uid();
+      else {
+        attempt.current = attemptFor(attempt.current, content);
+        await api.reply(ticket.id, content, lastSeen, attempt.current.id);
+        attempt.current = { content: "", id: "" };
+      }
       write("");
       setSource(null);
+      setReplaced(null);
       onSent();
     } catch (e) {
       setProblem((e as Error).message);
       if (e instanceof ApiError && e.status === 409) onConflict();
     }
-    setBusy(false);
+    setSending(false);
   }
 
   const typist = others.find((v) => v.typing) ?? others[0];
@@ -261,6 +272,7 @@ const Composer = forwardRef<ThreadHandle, {
             value={text}
             rows={3}
             maxLength={4000}
+            readOnly={sending}
             aria-label={mode === "note" ? "Internal note" : "Reply"}
             placeholder={mode === "note" ? "Only the team sees this" : `Reply to ${firstName(ticket.customer_name)}`}
             onChange={(e) => write(e.target.value)}
@@ -274,11 +286,12 @@ const Composer = forwardRef<ThreadHandle, {
             className="bare block w-full resize-none bg-transparent px-4 pt-3 pb-1 leading-5 placeholder:text-muted"
           />
           <div className="flex items-center gap-1 p-2">
-            <button className={`btn btn-quiet btn-sm ${mode === "reply" ? "bg-ink/7 text-ink" : ""}`} aria-pressed={mode === "reply"} onClick={() => change("reply")}>Reply</button>
-            <button className={`btn btn-quiet btn-sm ${mode === "note" ? "bg-ink/7 text-ink" : ""}`} aria-pressed={mode === "note"} onClick={() => change("note")}>Note</button>
-            {mode === "reply" && <button className="btn btn-quiet btn-sm text-accent-ink" disabled={busy} onClick={draft}><Sparkles size={15} aria-hidden="true" /> Draft</button>}
+            <button className={`btn btn-quiet btn-sm ${mode === "reply" ? "bg-ink/7 text-ink" : ""}`} aria-pressed={mode === "reply"} disabled={sending} onClick={() => change("reply")}>Reply</button>
+            <button className={`btn btn-quiet btn-sm ${mode === "note" ? "bg-ink/7 text-ink" : ""}`} aria-pressed={mode === "note"} disabled={sending} onClick={() => change("note")}>Note</button>
+            {mode === "reply" && <button className="btn btn-quiet btn-sm text-accent-ink" disabled={sending || drafting} onClick={draft}><Sparkles size={15} aria-hidden="true" /> Draft</button>}
+            {replaced !== null && <button className="btn btn-quiet btn-sm" onClick={() => (write(replaced), setReplaced(null), setSource(null))}><RotateCcw size={14} aria-hidden="true" /> My text</button>}
             <span className="min-w-0 truncate px-1 text-xs text-muted">{source}</span>
-            <button className="btn btn-primary btn-sm ml-auto" disabled={busy || !text.trim()} onClick={send} title="Ctrl or ⌘ + Enter">
+            <button className="btn btn-primary btn-sm ml-auto" disabled={sending || !text.trim()} onClick={send} title="Ctrl or ⌘ + Enter">
               {mode === "note" ? "Add note" : <>Send <SendHorizontal size={15} aria-hidden="true" /></>}
             </button>
           </div>

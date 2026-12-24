@@ -39,6 +39,9 @@ export interface ActionRow {
   decision: { outcome: string; amount: number; approver: string | null; rules: { label: string; ok: boolean; detail: string; blocks: boolean }[] };
   requested_by: string; requested_by_id: number | null; decided_by: string | null; note: string | null;
   before: Partial<OrderRow> | null; created_at: string; executed_at: string | null;
+  /** The order in which actions were executed. */
+  position: number | null;
+  client_id: string | null;
 }
 export interface IncidentRow {
   id: number; title: string; status: string; topic: string | null; vector: [number, number][]; expected: number | null; reply: string;
@@ -49,7 +52,7 @@ export interface Version {
 }
 interface Tables {
   conversations: Conversation; messages: Message; tickets: TicketRow; staff: Staff; orders: OrderRow; actions: ActionRow;
-  verifications: { id: string; conversation_id: string; order_id: string; email: string | null; code_hash: string; attempts: number; used: boolean; created_at: string };
+  verifications: { id: string; conversation_id: string; order_id: string; email: string | null; asked: string; code_hash: string; attempts: number; used: boolean; created_at: string };
   incidents: IncidentRow; incident_chats: { conversation_id: string; incident_id: number; at: string; told: number };
   article_versions: Version; article_cases: { question: string; article_id: string }; dismissed_gaps: { question: string; by: string; at: string };
   audit: { id: number; at: string; actor: string; action: string; subject: string; detail: string };
@@ -230,6 +233,11 @@ export class Store {
   /** Messages in order. Internal notes are left out unless asked for. */
   messages = (conv: string, after = 0, internal = false) => this.thread(conv).filter((m) => m.id > after && (internal || m.role !== "note"));
   messageByClientId = (conv: string, id: string) => this.thread(conv).find((m) => m.client_id === id);
+  /** The recent chat whose first message carried this id. */
+  openedWith(id: string, since: number): string | undefined {
+    const m = this.all("messages").find((m) => m.client_id === id && m.created_at >= iso(since));
+    return m && this.thread(m.conversation_id).find((x) => x.role === "user") === m ? m.conversation_id : undefined;
+  }
   firstQuestion = (conv: string) => this.thread(conv).find((m) => m.role === "user")?.content ?? null;
 
   // Tickets ----------------------------------------------------------------------------

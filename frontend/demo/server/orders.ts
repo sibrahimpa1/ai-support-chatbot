@@ -29,6 +29,7 @@ export function evaluate(kind: Kind, order: Order, params: Params, f: Facts): De
   const identity = () => rule("Customer identity", verified, verified ? "Verified with a one-time code" : "Customer has not verified who they are");
   const moved = order.address_changed_at !== null;
   let amount = 0;
+  let total = 0; // Refunds on this order, with this one.
 
   if (kind !== "refund") {
     const age = (now - parse(order.placed_at)) / MINUTE;
@@ -46,6 +47,7 @@ export function evaluate(kind: Kind, order: Order, params: Params, f: Facts): De
     }
   } else {
     const charged = order.paid - order.refunded - f.pending;
+    const spent = order.refunded + f.pending;
     if (params.reason === "duplicate_charge") {
       const extra = order.paid - order.total;
       const twice = order.payments.length > 1 && extra > 0;
@@ -72,19 +74,21 @@ export function evaluate(kind: Kind, order: Order, params: Params, f: Facts): De
       }
     }
     rule("Not refunded already", 0 < amount && amount <= charged, charged > 0 ? `${money(charged)} can still be refunded` : "Nothing left to refund");
+    total = spent + amount;
     if (actor === "customer") {
       identity();
       rule(`Up to ${money(limits.auto_refund)}`, amount <= limits.auto_refund, money(amount), false);
-      const total = f.refunded30d + f.pending + amount;
-      rule(`Up to ${money(limits.auto_refund_30d)} in 30 days`, total <= limits.auto_refund_30d, `${money(total)} with this one`, false);
+      const month = f.refunded30d + f.pending + amount;
+      rule(`Up to ${money(limits.auto_refund_30d)} in 30 days`, month <= limits.auto_refund_30d, `${money(month)} with this one`, false);
       rule("No recent address change", !moved, moved ? "Address was changed on this order" : "Address unchanged", false);
     } else if (actor === "agent") {
-      rule(`Up to ${money(limits.agent_refund)}`, amount <= limits.agent_refund, money(amount), false);
+      // Counted per order, so a large refund cannot be split into small ones.
+      rule(`Up to ${money(limits.agent_refund)}`, total <= limits.agent_refund, spent ? `${money(total)} with this one` : money(amount), false);
     }
   }
   if (rules.some((r) => r.blocks && !r.ok)) return { outcome: "denied", amount, approver: null, rules };
   if (rules.every((r) => r.ok) || actor === "lead" || (actor === "agent" && kind !== "refund")) return { outcome: "auto", amount, approver: null, rules };
-  return { outcome: "approval", amount, approver: amount > limits.agent_refund ? "lead" : "agent", rules };
+  return { outcome: "approval", amount, approver: Math.max(amount, total) > limits.agent_refund ? "lead" : "agent", rules };
 }
 const refusal = (d: Decision) => d.rules.find((r) => r.blocks && !r.ok)?.detail;
 
@@ -129,15 +133,16 @@ export class Orders {
   startVerification(convId: string, orderId: string, address: string) {
     const { store } = this;
     const email = strip(address).toLowerCase();
+    const asked = digest(email);
     return store.tx(() => {
       const since = iso(store.now() - HOUR);
-      if (store.all("verifications").filter((v) => v.order_id === orderId && v.created_at > since).length >= RULES.sendsPerOrder)
+      if (store.all("verifications").filter((v) => v.order_id === orderId && v.asked === asked && v.created_at > since).length >= RULES.sendsPerOrder)
         throw refused("Too many codes were requested for this order. Try again in an hour.");
       const matches = this.get(orderId)?.email === email;
       const code = String(store.machine.below(1e6)).padStart(6, "0");
       const id = store.machine.hex(8);
       store.put("verifications", id, {
-        id, conversation_id: convId, order_id: orderId, email: matches ? email : null, code_hash: digest(id + code), attempts: 0, used: false, created_at: store.stamp(),
+        id, conversation_id: convId, order_id: orderId, email: matches ? email : null, asked, code_hash: digest(id + code), attempts: 0, used: false, created_at: store.stamp(),
       });
       if (matches) store.mail(email, "Your Fernway support code");
       const [name, domain] = [email.slice(0, email.indexOf("@")), email.slice(email.indexOf("@") + 1)];
@@ -213,7 +218,12 @@ export class Orders {
   forConversation = (convId: string) => this.store.all("actions")
     .filter((a) => a.conversation_id === convId && a.state !== "quoted" && a.state !== "expired").sort((a, b) => desc(a.created_at, b.created_at));
 
-  quote(conv: Conversation, orderId: string, kind: Kind, params: Params, staff: Staff | null = null): ActionRow {
+  sent = (convId: string, staffId: number, clientId: string) => this.store.all("actions")
+    .find((a) => a.conversation_id === convId && a.requested_by_id === staffId && a.client_id === clientId);
+  /** Requests of a chat that a person still has to decide. */
+  waiting = (convId: string) => this.store.all("actions").filter((a) => a.conversation_id === convId && a.state === "pending");
+
+  quote(conv: Conversation, orderId: string, kind: Kind, params: Params, staff: Staff | null = null, client_id: string | null = null): ActionRow {
     const order = this.get(orderId);
     if (!order || (!staff && this.verifiedEmail(conv) !== order.email)) throw refused("Verify the order first");
     const decision = this.evaluate(conv, order, kind, params, staff?.role ?? "customer");
@@ -222,7 +232,7 @@ export class Orders {
     this.store.put("actions", id, {
       id, at: this.store.all("actions").length + 1, conversation_id: conv.id, order_id: orderId, email: order.email, kind, params, amount: decision.amount,
       state: "quoted", decision, requested_by: staff?.name ?? "customer", requested_by_id: staff?.id ?? null, decided_by: null, note: null, before: null,
-      created_at: this.store.stamp(), executed_at: null,
+      created_at: this.store.stamp(), executed_at: null, position: null, client_id,
     });
     return this.action(id);
   }
@@ -260,6 +270,8 @@ export class Orders {
         return this.action(id);
       }
       const order = this.get(action.order_id)!;
+      // Other refunds may have gone through since the request was made.
+      if (staff.role !== "lead" && action.kind === "refund" && order.refunded + action.amount > this.limits().agent_refund) throw refused("Only a team lead can decide this");
       const conv = store.get("conversations", action.conversation_id)!;
       // The person decides on limits and timing. Hard facts still have to hold. Identity was proven with the request.
       const decision = this.evaluate(conv, order, action.kind as Kind, action.params, "lead", id);
@@ -275,7 +287,7 @@ export class Orders {
       const action = this.action(id);
       if (action.state !== "executed" || !action.before) throw refused("This cannot be undone");
       const order = this.get(action.order_id)!;
-      const later = store.all("actions").some((a) => a.order_id === order.id && a.state === "executed" && a.at > action.at);
+      const later = store.all("actions").some((a) => a.order_id === order.id && a.state === "executed" && a.position! > action.position!);
       if (order.status !== (action.kind === "cancel_order" ? "Cancelled" : "Processing") || later) throw refused("The order moved on, so this cannot be undone");
       this.update(order, action.before);
       store.patch("actions", id, { state: "reversed", decided_by: staff.name });
@@ -295,7 +307,9 @@ export class Orders {
       before = { address: order.address, address_changed_at: order.address_changed_at };
       this.update(order, { address: action.params.address!, address_changed_at: store.stamp() });
     } else this.update(order, { refunded: order.refunded + action.amount });
-    store.patch("actions", action.id, { state: "executed", executed_at: store.stamp(), decided_by: by, before, ...(decision && { decision }) });
+    // Quotes are often confirmed in another order than they were made, and undo needs the real one.
+    const position = Math.max(...store.all("actions").map((a) => a.position ?? a.at)) + 1;
+    store.patch("actions", action.id, { state: "executed", position, executed_at: store.stamp(), decided_by: by, before, ...(decision && { decision }) });
     store.mail(order.email, `${describe(action)}: done`);
     store.addMessage(action.conversation_id, "system", `${describe(action)} is done.`, { meta: { action_id: action.id } });
     store.log(by, "action.executed", order.id, describe(action));

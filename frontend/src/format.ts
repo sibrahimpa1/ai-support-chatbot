@@ -57,4 +57,6 @@ export const since = (iso: string) => (ago(iso) === "now" ? "just now" : `${ago(
 
 export const clock = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+/** Whether two moments fall on the same day for the person looking at them. */
+export const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
 export const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });

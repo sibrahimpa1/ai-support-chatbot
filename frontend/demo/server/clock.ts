@@ -23,6 +23,8 @@ function wall(at: number): number {
   const p = Object.fromEntries(local.formatToParts(at / 1000).map((x) => [x.type, Number(x.value)]));
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) * 1000;
 }
+/** "Tuesday, December 22", in the shop's zone. */
+export const longDate = (at: number) => new Date(at / 1000).toLocaleDateString("en-US", { timeZone: zone, weekday: "long", month: "long", day: "numeric" });
 const dateOf = (at: number) => Math.floor(wall(at) / DAY);
 
 /** The instant at which the local clock shows `minutes` after midnight on that date. */

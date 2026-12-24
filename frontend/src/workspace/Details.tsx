@@ -85,7 +85,7 @@ export default function Details({ ticket, onChanged }: { ticket: Ticket; onChang
                   )}
                 </Popover>
               </div>
-              {!o.mine && <p className="badge badge-warn mt-3">Order belongs to {o.customer}</p>}
+              {!o.mine && <p className="badge badge-warn mt-3">{ticket.verified_email ? `Order belongs to ${o.customer}` : "Not confirmed as theirs"}</p>}
               <ul className="mt-3 space-y-1">
                 {o.items.map((item) => (
                   <li key={item.name} className="flex justify-between gap-3">
@@ -200,7 +200,7 @@ function Approval({ action: a, order, onDone }: { action: OrderAction; order?: O
     setBusy(true);
     try {
       await api.decide(a.id, approve, note);
-      toast(approve ? `${money(a.amount)} refunded` : "Request declined");
+      toast(approve ? { refund: `${money(a.amount)} refunded`, change_address: "Address changed", cancel_order: "Order cancelled" }[a.kind] : "Request declined");
     } catch (e) {
       toast((e as Error).message, { bad: true });
     }
@@ -211,10 +211,19 @@ function Approval({ action: a, order, onDone }: { action: OrderAction; order?: O
   return (
     <section className="hero p-5">
       <span className="badge badge-white">Needs a decision</span>
-      <p className="mt-3 text-[32px] leading-none font-semibold tracking-tight tabular-nums">{money(a.amount)}</p>
-      <p className="mt-2">
-        {a.params.reason && REASONS[a.params.reason]}{items && `, ${items}`}
-      </p>
+      {a.kind === "change_address" ? (
+        <>
+          <p className="mt-3 text-xl font-semibold">{a.title}</p>
+          <p className="mt-1">{a.address_line}</p>
+        </>
+      ) : (
+        <>
+          <p className="mt-3 text-[32px] leading-none font-semibold tracking-tight tabular-nums">{money(a.amount)}</p>
+          <p className="mt-2">
+            {a.params.reason ? REASONS[a.params.reason] : a.title}{items && `, ${items}`}
+          </p>
+        </>
+      )}
       {a.decision && <div className="mt-4 rounded-xl bg-white px-3.5 py-3 text-ink"><Rules rules={a.decision.rules} /></div>}
       {own || above ? (
         <p className="mt-4 font-medium">{own ? "Someone else has to approve your request" : "Needs a team lead"}</p>
@@ -234,7 +243,7 @@ function Approval({ action: a, order, onDone }: { action: OrderAction; order?: O
         </form>
       ) : (
         <div className="mt-4 flex gap-2">
-          <button className="btn btn-white flex-1" disabled={busy} onClick={() => decide(true)}>Refund {money(a.amount)}</button>
+          <button className="btn btn-white flex-1" disabled={busy} onClick={() => decide(true)}>{a.kind === "refund" ? `Refund ${money(a.amount)}` : "Approve"}</button>
           <button className="btn btn-clear" onClick={() => setDeclining(true)}>Decline</button>
         </div>
       )}

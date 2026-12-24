@@ -40,6 +40,14 @@ export default function SelfService({ chat, offer, onClose }: { chat: Chat; offe
       await task();
     } catch (e) {
       setError((e as Error).message);
+      // The identity check runs out after a while. Then only confirming again gets further.
+      if (step.at !== "identify" && step.at !== "code") {
+        await chatApi.orders(chat).catch((why) => {
+          if (!(why instanceof ApiError && why.status === 403)) return;
+          setStep({ at: "identify" });
+          setError("It's been a while. Please confirm it's you again.");
+        });
+      }
     }
     setBusy(false);
   }

@@ -50,12 +50,15 @@ export interface Ticket {
   resolved_at: string | null;
   customer_name: string;
   customer_email: string | null;
+  verified_email: string | null;
   last_message_id: number;
   last_customer_message: string | null;
   version: number;
   routing: { by: string; considered: { staff_id: number; name: string; fits: boolean; why: string }[] } | null;
   sla: Sla;
   viewers: Viewer[];
+  /** Requests on this chat that wait for a decision. */
+  approvals: number;
   incident?: { id: number; title: string; status: Incident["status"] } | null;
 }
 
@@ -152,6 +155,7 @@ export interface ActionRequest {
   items?: number[];
   address?: Address;
   amount?: number;
+  client_id?: string;
 }
 
 export interface TicketContext {
@@ -187,7 +191,7 @@ export interface Report {
   before: Summary;
   daily: { date: string; bot: number; team: number }[];
   topics: (Summary & { topic: string })[];
-  team: { name: string; tickets: number; first_reply: number; on_time: number | null }[];
+  team: { name: string; tickets: number; first_reply: number | null; on_time: number | null }[];
   refunds: { n: number; total: number; automatic: number };
 }
 
@@ -350,6 +354,11 @@ const own = (c: Chat, path: string) => `/api/conversations/${c.id}/${path}`;
 /** crypto.randomUUID only exists on https and localhost; this works everywhere. */
 export const uid = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, "0")).join("");
+
+/** A request that failed is sent again under the same id, so it can never arrive twice.
+ *  Changed content is a new request. */
+export const attemptFor = (last: { content: string; id: string }, content: string) =>
+  last.content === content ? last : { content, id: uid() };
 
 export interface ChatReply {
   conversation_id: string;

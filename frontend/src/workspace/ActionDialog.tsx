@@ -1,6 +1,6 @@
 import { Check, Minus, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api, type ActionKind, type ActionRequest, type Decision, type Order, type OrderAction, type RefundReason, type Rule } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, attemptFor, type ActionKind, type ActionRequest, type Decision, type Order, type OrderAction, type RefundReason, type Rule } from "../api";
 import { money, REASONS } from "../format";
 import { Dialog } from "../ui";
 import { AddressFields } from "./AddressFields";
@@ -37,9 +37,10 @@ export function ActionDialog({ ticketId, order, kind, onClose, onDone }: {
   const [items, setItems] = useState<number[]>(order.items.length === 1 ? [0] : []);
   const [amount, setAmount] = useState("10.00");
   const [address, setAddress] = useState(order.address);
-  const [decision, setDecision] = useState<Decision | null>(null);
+  const [answer, setAnswer] = useState<{ key: string; decision: Decision } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const attempt = useRef({ content: "", id: "" });
 
   const cents = Math.round(Number(amount) * 100);
   const byItem = reason === "damaged" || reason === "missing";
@@ -57,8 +58,8 @@ export function ActionDialog({ ticketId, order, kind, onClose, onDone }: {
     const timer = setTimeout(
       () =>
         api.preview(ticketId, JSON.parse(key)).then(
-          (d) => live && (setDecision(d), setError(null)),
-          (e: Error) => live && (setDecision(null), setError(e.message)),
+          (d) => live && (setAnswer({ key, decision: d }), setError(null)),
+          (e: Error) => live && (setAnswer(null), setError(e.message)),
         ),
       200,
     );
@@ -68,10 +69,16 @@ export function ActionDialog({ ticketId, order, kind, onClose, onDone }: {
     };
   }, [ticketId, key]);
 
+  const decision = answer?.decision;
+  // While a change is being checked the button would still name the old amount.
+  const current = answer?.key === key;
+
   async function submit() {
+    if (!current) return;
     setBusy(true);
+    attempt.current = attemptFor(attempt.current, key);
     try {
-      onDone(await api.act(ticketId, body));
+      onDone(await api.act(ticketId, { ...body, client_id: attempt.current.id }));
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -129,7 +136,7 @@ export function ActionDialog({ ticketId, order, kind, onClose, onDone }: {
         {error && <p role="alert" className="rounded-xl bg-bad-soft px-3 py-2 text-bad">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose}>Close</button>
-          <button className="btn btn-primary" disabled={busy || !decision || decision.outcome === "denied"}>{label}</button>
+          <button className="btn btn-primary" disabled={busy || !current || !decision || decision.outcome === "denied"}>{label}</button>
         </div>
       </form>
     </Dialog>

@@ -84,9 +84,13 @@ export default function Inbox() {
         refresh();
         toast(`#${t.id} resolved`, {
           undo: async () => {
-            await api.updateTicket(done.id, { status: "in_progress" });
-            await refresh();
-            select(done);
+            try {
+              await api.updateTicket(done.id, { status: "in_progress" });
+              select(done);
+            } catch (e) {
+              toast((e as Error).message, { bad: true });
+            }
+            refresh();
           },
         });
       } catch (e) {
@@ -307,7 +311,7 @@ function TicketRow({ ticket: t, active, picked, me, onOpen, onPick }: {
           </span>
           <span className="mt-0.5 block truncate text-muted">{t.last_customer_message}</span>
           <span className="mt-1 flex justify-between gap-2 text-xs text-muted">
-            <span className="truncate">{t.incident ? t.incident.title : topic(t.category)}</span>
+            <span className={`truncate ${t.approvals ? "font-medium text-warn" : ""}`}>{t.approvals ? "Needs approval" : t.incident ? t.incident.title : topic(t.category)}</span>
             <span className="shrink-0">
               {other ? <span className="font-medium text-warn">{firstName(other.name)} {other.typing ? "is typing" : "is here"}</span> : t.assignee ? firstName(t.assignee) : "Unassigned"}
             </span>

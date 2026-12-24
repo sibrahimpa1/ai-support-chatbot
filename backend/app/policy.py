@@ -24,7 +24,7 @@ class Limits:
 
     auto_refund: int = 7_500  # largest refund a customer gets without a person looking
     auto_refund_30d: int = 15_000  # the same customer's total over 30 days
-    agent_refund: int = 20_000  # above this only a lead can approve
+    agent_refund: int = 20_000  # above this on one order only a lead can approve
     change_window_minutes: int = 60
     claim_days: int = 60
     claim_days_rewards: int = 90
@@ -73,6 +73,7 @@ def evaluate(
 ) -> Decision:
     rules: list[Rule] = []
     amount = 0
+    total = 0  # refunds on this order, with this one
     status = order["status"]
     age = (now - parse(order["placed_at"])).total_seconds() / 60
     window = limits.change_window_minutes
@@ -103,6 +104,7 @@ def evaluate(
     elif kind == "refund":
         reason = params["reason"]
         charged = order["paid"] - order["refunded"] - pending
+        spent = order["refunded"] + pending
         if reason == "duplicate_charge":
             extra = order["paid"] - order["total"]
             twice = len(order["payments"]) > 1 and extra > 0
@@ -136,21 +138,23 @@ def evaluate(
         rules.append(Rule("Not refunded already", 0 < amount <= charged,
                           f"{money(charged)} can still be refunded" if charged > 0
                           else "Nothing left to refund"))
+        total = spent + amount
         if actor == "customer":
             rules.append(Rule("Customer identity", verified,
                               "Verified with a one-time code" if verified else "Customer has not verified who they are"))
             rules.append(Rule(f"Up to {money(limits.auto_refund)}", amount <= limits.auto_refund,
                               money(amount), blocks=False))
-            total = refunded_30d + pending + amount
+            month = refunded_30d + pending + amount
             rules.append(Rule(f"Up to {money(limits.auto_refund_30d)} in 30 days",
-                              total <= limits.auto_refund_30d, f"{money(total)} with this one", blocks=False))
+                              month <= limits.auto_refund_30d, f"{money(month)} with this one", blocks=False))
             moved = order["address_changed_at"] is not None
             rules.append(Rule("No recent address change", not moved,
                               "Address unchanged" if not moved else "Address was changed on this order",
                               blocks=False))
         elif actor == "agent":
-            rules.append(Rule(f"Up to {money(limits.agent_refund)}", amount <= limits.agent_refund,
-                              money(amount), blocks=False))
+            # Counted per order, so a large refund cannot be split into small ones.
+            rules.append(Rule(f"Up to {money(limits.agent_refund)}", total <= limits.agent_refund,
+                              f"{money(total)} with this one" if spent else money(amount), blocks=False))
     else:
         raise ValueError(f"Unknown action: {kind}")
 
@@ -160,4 +164,4 @@ def evaluate(
         return Decision(AUTO, amount, None, rules)
     if actor == "agent" and kind != "refund":
         return Decision(AUTO, amount, None, rules)
-    return Decision(APPROVAL, amount, "lead" if amount > limits.agent_refund else "agent", rules)
+    return Decision(APPROVAL, amount, "lead" if max(amount, total) > limits.agent_refund else "agent", rules)

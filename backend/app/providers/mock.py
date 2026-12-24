@@ -28,8 +28,13 @@ def format_order(order_id: str, order: dict) -> str:
     status = order["status"]
     if status == "Cancelled":
         return f"Order {order_id}{items} was cancelled."
-    line = f"Order {order_id}{items} is currently **{status}**"
-    if order.get("eta"):
+    if order.get("delivered_on"):
+        line = f"Order {order_id}{items} was **delivered on {order['delivered_on']}**"
+    else:
+        line = f"Order {order_id}{items} is currently **{status}**"
+    if (order.get("eta") or "").startswith("ships"):
+        line += f" and {order['eta']}"
+    elif order.get("eta"):
         line += f", estimated delivery: {order['eta']}"
     line += "."
     if order.get("tracking"):

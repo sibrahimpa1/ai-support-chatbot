@@ -3,7 +3,7 @@ import { HOUR, iso, state } from "./clock";
 import { data, type Address, type Limits } from "./data";
 import { Engine } from "./engine";
 import { orderIds } from "./language";
-import type { Order } from "./orders";
+import { describe, type Order } from "./orders";
 import { chars, regex, round, strip } from "./python";
 import { report } from "./report";
 import { seed } from "./seed";
@@ -86,7 +86,7 @@ function orderAction(b: Body) {
     if (!address) throw refused("Enter the new address");
     return { address };
   };
-  return { order_id, kind, params };
+  return { order_id, kind, params, client: clientId(b) };
 }
 
 /** Sliding window per key. */
@@ -189,7 +189,7 @@ export class Server {
     return { id, role, content, created_at, meta, author: firstName(m.author), sources: m.sources.flatMap((s) => titles.get(s) ?? []) };
   }
   private ticketView(ticket: Ticket, viewers = this.engine.router.present()) {
-    return { ...ticket, sla: state(ticket, this.store.now()), viewers: viewers.filter((v) => v.ticket_id === ticket.id) };
+    return { ...ticket, approvals: this.engine.orders.waiting(ticket.conversation_id).length, sla: state(ticket, this.store.now()), viewers: viewers.filter((v) => v.ticket_id === ticket.id) };
   }
   private orderView(conv: Conversation, o: Order, actor: "customer" | "agent" | "lead") {
     const { id, customer, status, eta, carrier, tracking, items, address, total, paid, payments, refunded, placed_at, delivered_at, rewards } = o;
@@ -307,6 +307,8 @@ export class Server {
     const fields: Partial<TicketRow> = Object.fromEntries(changed);
     const conv = ticket.conversation_id;
     if (fields.status === "resolved") {
+      const [waiting] = this.engine.orders.waiting(conv);
+      if (waiting) throw conflict(`${describe(waiting)} is still waiting for a decision`);
       fields.resolved_at = store.stamp();
       store.updateConversation(conv, { status: "closed" });
       store.addMessage(conv, "system", "The support team marked this conversation as resolved.");
@@ -436,11 +438,11 @@ export class Server {
           if (order && !found.has(id)) found.set(id, order);
         }
       }
-      const earlier = conv.customer_email ? store.all("conversations").reverse().filter((c) => c.customer_email === conv.customer_email && c.id !== conv.id)
+      const earlier = conv.verified_email ? store.all("conversations").reverse().filter((c) => c.customer_email === conv.verified_email && c.id !== conv.id)
         .sort((a, b) => desc(a.created_at, b.created_at)).slice(0, 5).map(({ id, intent, status, created_at }) => ({ id, intent, status, created_at })) : [];
       return {
         verified: email !== null,
-        orders: [...found.values()].map((o) => ({ ...this.orderView(conv, o, me.role), mine: o.email === conv.customer_email })),
+        orders: [...found.values()].map((o) => ({ ...this.orderView(conv, o, me.role), mine: o.email === conv.verified_email })),
         actions: orders.forConversation(conv.id).map((a) => this.actionView(a, true)),
         earlier,
       };
@@ -456,7 +458,9 @@ export class Server {
         return orders.evaluate(conv, order, wanted.kind, wanted.params(), me.role);
       }
       return store.tx(() => {
-        const quoted = orders.quote(conv, wanted.order_id, wanted.kind, wanted.params(), me);
+        const sent = wanted.client && orders.sent(conv.id, me.id, wanted.client);
+        if (sent) return this.actionView(sent, true);
+        const quoted = orders.quote(conv, wanted.order_id, wanted.kind, wanted.params(), me, wanted.client);
         return this.actionView(engine.confirmAction(conv.id, quoted.id, me), true);
       });
     });
@@ -528,7 +532,7 @@ export class Server {
 
   private knowledgeRoutes() {
     const { engine } = this;
-    const { knowledge, incidents } = engine;
+    const { knowledge, incidents, orders } = engine;
     this.staff("GET", "/knowledge-base", ({ query }) => {
       const asked = query.get("q");
       if (!asked) return knowledge.articles();
@@ -577,7 +581,8 @@ export class Server {
       return this.store.tx(() => {
         const { view, open } = incidents.resolve(Number(params[0]), message, me.name);
         if (!closing) return view;
-        for (const id of open) this.setTicket(id, { status: "resolved" }, me);
+        for (const id of open) // A refund on it may still need a decision.
+          if (!orders.waiting(this.ticket(id).conversation_id).length) this.setTicket(id, { status: "resolved" }, me);
         engine.router.drain();
         return incidents.view(incidents.get(view.id));
       });

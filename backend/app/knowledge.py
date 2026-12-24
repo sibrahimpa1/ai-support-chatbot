@@ -16,6 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+from app.actions import ActionError
 from app.knowledge_base import Chunk
 from app.similarity import Similarity, cluster
 from app.store import Conflict, Store, iso, utcnow
@@ -224,6 +225,8 @@ class Knowledge:
         old = next((v for v in self.history(article_id) if v["version"] == version), None)
         if old is None:
             raise LookupError("Version not found")
+        if old["removed"]:
+            raise ActionError("This version is a removal. Remove the article instead.")
         change = Change(article_id, old["source"], old["title"], old["text"], bool(old["removed"]))
         return self.publish(change, by, reason=reason, action="article.restored")
 

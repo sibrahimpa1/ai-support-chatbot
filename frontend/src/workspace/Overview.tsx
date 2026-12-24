@@ -107,10 +107,10 @@ function Figures({ report: { now, before, daily } }: { report: Report }) {
 
 function NeedsYou({ tickets, gaps }: { tickets: Ticket[] | null; gaps: Gap[] | null }) {
   if (!tickets) return <section className="card"><Loading /></section>;
-  const approvals = tickets.filter((t) => t.reason === "Refund needs approval");
+  const approvals = tickets.filter((t) => t.approvals > 0);
   const waiting = tickets.filter((t) => t.sla.phase !== "resolve" && !approvals.includes(t) && !t.incident).slice(0, 4);
   const items: { key: string; icon: LucideIcon; title: string; text: string; badge: [string, string]; to: string; action: string }[] = [
-    ...approvals.map((t) => ({ key: `a${t.id}`, icon: CreditCard, title: `Refund for ${t.customer_name}`, text: t.last_customer_message ?? "", badge: ["Needs approval", "badge-warn"] as [string, string], to: `/dashboard/inbox/${t.id}`, action: "Decide" })),
+    ...approvals.map((t) => ({ key: `a${t.id}`, icon: CreditCard, title: t.customer_name, text: t.last_customer_message ?? "", badge: ["Needs approval", "badge-warn"] as [string, string], to: `/dashboard/inbox/${t.id}`, action: "Decide" })),
     ...waiting.map((t) => {
       const due = dueLabel(t.sla);
       return { key: `t${t.id}`, icon: Clock, title: t.customer_name, text: t.last_customer_message ?? "", badge: [due.tone === "calm" ? `Due in ${due.text}` : due.text, { late: "badge-bad", soon: "badge-warn", calm: "" }[due.tone]] as [string, string], to: `/dashboard/inbox/${t.id}`, action: "Reply" };

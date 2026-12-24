@@ -167,7 +167,7 @@ function History({ article, onClose, onRestored }: { article: Article; onClose: 
             <li key={v.version} className="well p-4">
               <div className="flex items-center justify-between gap-3">
                 <p><span className="font-semibold">Version {v.version}</span> <span className="text-muted">{v.by}{v.at && `, ${clock(v.at)}`}</span></p>
-                {i === 0 ? <span className="badge badge-good">Live</span> : (
+                {v.removed ? <span className="badge">Removed</span> : i === 0 ? <span className="badge badge-good">Live</span> : (
                   <button className="btn btn-sm" onClick={() => api.restoreArticle(article.id, v.version).then(onRestored, (e: Error) => setError(e.message))}>Restore</button>
                 )}
               </div>

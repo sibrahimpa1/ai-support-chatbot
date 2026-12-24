@@ -11,7 +11,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from app.store import Conflict, Store, iso, utcnow
+from app.sla import ZONE
+from app.store import Conflict, Store, iso, parse, utcnow
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS orders (
@@ -89,10 +90,13 @@ class OrderBook:
 def for_chat(order: dict[str, Any], verified: bool) -> dict[str, Any]:
     """What the assistant may see. Order numbers are easy to guess, so without a verified
     customer it gets the status and nothing else."""
+    basics = {"status": order["status"], "eta": order["eta"]}
+    if order["delivered_at"]:
+        basics |= {"eta": None, "delivered_on": f"{parse(order['delivered_at']).astimezone(ZONE):%A, %B %-d}"}
     if not verified:
-        return {"status": order["status"], "eta": order["eta"]}
-    return {
-        "status": order["status"], "eta": order["eta"], "carrier": order["carrier"],
+        return basics
+    return basics | {
+        "carrier": order["carrier"],
         "tracking": order["tracking"], "items": [i["name"] for i in order["items"]],
         "total": f"${order['total'] / 100:.2f}",
     }

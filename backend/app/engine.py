@@ -8,6 +8,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -27,11 +28,12 @@ from app.providers.anthropic_provider import ProviderError
 from app.providers.mock import MockProvider
 from app.routing import Router
 from app.similarity import Similarity
-from app.store import Store
+from app.store import Store, digest, utcnow
 
 log = logging.getLogger(__name__)
 
 SMALL_TALK = {"greeting", "thanks"}
+REOPEN = timedelta(minutes=10)  # how long a lost first message can be sent again
 # Intents where a wrong automated answer costs money or trust: route to people faster.
 SENSITIVE = {"billing", "complaint"}
 # Which knowledge base files (by stem) each intent is expected to be answered from.
@@ -45,6 +47,9 @@ INTENT_SOURCES: dict[str, tuple[str, ...]] = {
     "product_info": ("products",),
     "store_info": ("company",),
 }
+
+
+APPROVALS = {"refund": "Refund", "cancel_order": "Cancellation", "change_address": "Address change"}
 
 
 @dataclass
@@ -182,23 +187,39 @@ class SupportEngine:
         customer_email: str | None = None,
         client_id: str | None = None,
     ) -> dict[str, Any]:
-        token = None
+        token, seen = None, None
         conv = self.store.get_conversation(conversation_id) if conversation_id else None
         if conv is None:
             token = secrets.token_urlsafe(24)
-            conv = self.store.create_conversation(customer_name, customer_email, token=token)
+            conv, seen = self._open_chat(customer_name, customer_email, token, text, client_id)
         with self._turns[hash(conv["id"]) % len(self._turns)]:
-            response = self._turn(conv["id"], text, client_id)
+            response = self._turn(conv["id"], text, client_id, seen)
         return response | {"token": token}
 
-    def _turn(self, conv_id: str, text: str, client_id: str | None) -> dict[str, Any]:
-        if client_id and (seen := self.store.message_by_client_id(conv_id, client_id)):
-            return self._replay(conv_id, seen)
+    def _open_chat(self, name: str, email: str | None, token: str, text: str, client_id: str | None):
+        """A new chat with its first message. A browser that never got the answer sends that message
+        again without a chat id. It gets the same chat back, as long as its id cannot be guessed."""
+        with self.store.tx():
+            known = (self.store.opened_with(client_id, utcnow() - REOPEN) if client_id and len(client_id) >= 32
+                     else None)
+            if known:
+                self.store.update_conversation(known, token_hash=digest(token))
+                return self.store.get_conversation(known), None
+            conv = self.store.create_conversation(name, email, token=token)
+            return conv, self.store.add_message(conv["id"], "user", text, client_id=client_id)
 
+    def _turn(self, conv_id: str, text: str, client_id: str | None, saved: dict[str, Any] | None) -> dict[str, Any]:
+        """Answer one message. `saved` is the first message of a chat, stored when it was opened."""
         with self.store.tx():
             conv = self.store.get_conversation(conv_id)
-            history = self.store.get_messages(conv_id)
-            user_msg = self.store.add_message(conv_id, "user", text, client_id=client_id)
+            seen = self.store.message_by_client_id(conv_id, client_id) if client_id and not saved else None
+            if seen:
+                last = [m for m in self.store.get_messages(conv_id) if m["role"] != "system"][-1]
+                if last["id"] != seen["id"] or conv["status"] == "escalated":
+                    return self._replay(conv_id, seen)
+                text = seen["content"]  # saved, but the answer never came: the server stopped in between
+            user_msg = saved or seen or self.store.add_message(conv_id, "user", text, client_id=client_id)
+            history = [m for m in self.store.get_messages(conv_id) if m["id"] < user_msg["id"]]
             if conv["status"] in ("closed", "resolved"):
                 self.store.update_conversation(conv_id, status="bot_active")
 
@@ -294,7 +315,9 @@ class SupportEngine:
         with self.store.tx():
             action = self.actions.confirm(conv, action_id, staff)
             if action["state"] == "pending":
-                self._escalate_manually(conv["id"], "Refund needs approval", "high")
+                ticket = self._escalate_manually(conv["id"], f"{APPROVALS[action['kind']]} needs approval", "high")
+                if ticket["priority"] in ("low", "normal"):
+                    self.store.update_ticket(ticket["id"], priority="high")
             return action
 
     def draft_reply(self, conv_id: str) -> dict[str, Any] | None:
