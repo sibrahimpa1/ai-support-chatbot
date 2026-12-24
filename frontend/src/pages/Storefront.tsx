@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Mark } from "../Mark";
-import ChatWidget from "../widget/ChatWidget";
+import { demo } from "../runtime";
+import ChatWidget, { savedChat } from "../widget/ChatWidget";
 
 type Category = "Camping" | "Hiking" | "Paddling" | "Apparel";
 
@@ -30,6 +31,7 @@ const CATEGORIES: Category[] = ["Camping", "Hiking", "Paddling", "Apparel"];
 /** A fictional store that shows the widget where customers meet it. */
 export default function Storefront() {
   const [category, setCategory] = useState<Category | null>(null);
+  const navigate = useNavigate();
   return (
     <div className="min-h-full bg-white text-base">
       <header className="border-b border-line">
@@ -49,7 +51,19 @@ export default function Storefront() {
               </button>
             ))}
           </nav>
-          <Link to="/dashboard/inbox" className="btn ml-auto">Support workspace</Link>
+          <Link
+            to="/dashboard/inbox"
+            className="btn ml-auto"
+            onClick={(e) => {
+              // In the live demo the visitor is on both sides: open the chat they just had.
+              const chat = demo && savedChat();
+              if (!chat || e.metaKey || e.ctrlKey || e.shiftKey) return;
+              e.preventDefault();
+              navigate(`/dashboard/conversations/${chat.id}`);
+            }}
+          >
+            Support workspace
+          </Link>
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 pt-8 pb-28 sm:px-6">
@@ -69,7 +83,7 @@ export default function Storefront() {
           Demo store. Fernway is fictional. <a className="link" href="https://github.com/sibrahimpa1/ai-support-chatbot">Source on GitHub</a>
         </p>
       </main>
-      <ChatWidget />
+      <ChatWidget defaultOpen={demo !== null && window.innerWidth >= 1000} />
     </div>
   );
 }

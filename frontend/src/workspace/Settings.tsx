@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, type AuditEntry, type Limits, type Person } from "../api";
 import { clock, TOPICS } from "../format";
+import { demo } from "../runtime";
 import { useSession } from "../session";
 import { Dialog, Empty, Failed, Loading, Tabs, usePolling, useToast } from "../ui";
 
@@ -201,7 +202,7 @@ function Assistant() {
       </dl>
       <div>
         <h2 className="mb-2 text-base font-semibold">Add the chat to a website</h2>
-        <pre className="panel overflow-x-auto p-3 text-sm"><code>{`<script src="${location.origin}/embed.js" defer></script>`}</code></pre>
+        <pre className="panel overflow-x-auto p-3 text-sm"><code>{`<script src="${demo ? "https://YOUR-HOST" : location.origin}/embed.js" defer></script>`}</code></pre>
       </div>
     </div>
   );

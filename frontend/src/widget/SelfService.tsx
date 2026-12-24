@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, chatApi, type ActionRequest, type Chat, type Offer, type Order, type OrderAction, type RefundReason } from "../api";
 import { money, REASONS } from "../format";
+import { demo } from "../runtime";
 import { AddressFields } from "../workspace/AddressFields";
 
 type Step =
@@ -147,7 +148,7 @@ export default function SelfService({ chat, offer, onClose }: { chat: Chat; offe
           <h2 className="text-lg font-semibold">
             {step.action.state === "pending" ? "Request sent" : { cancel_order: "Order cancelled", change_address: "Address changed", refund: `${money(step.action.amount)} refunded` }[step.action.kind]}
           </h2>
-          <p>{step.action.state === "pending" ? "Someone from the team will answer in this chat." : "We sent you a confirmation by email."}</p>
+          {step.action.state === "pending" ? <p>Someone from the team will answer in this chat.</p> : !demo && <p>We sent you a confirmation by email.</p>}
           <button className="btn btn-primary h-10 w-full" onClick={onClose}>Back to the chat</button>
         </div>
       )}

@@ -1,3 +1,5 @@
+import { send } from "./runtime";
+
 export type Role = "user" | "assistant" | "agent" | "system" | "note";
 export type Priority = "low" | "normal" | "high" | "urgent";
 export type ActionKind = "cancel_order" | "change_address" | "refund";
@@ -322,7 +324,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, method = "GET", body?: unknown, chat?: Chat | null): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await send(`${BASE}${path}`, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
     headers: {

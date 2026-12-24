@@ -2,6 +2,8 @@
 
 A support desk with an AI assistant. The chat widget answers from the help center, lets verified customers fix their own orders, and hands over to a person when it should. Agents work the rest from one keyboard-driven inbox.
 
+**[Live demo](https://sibrahimpa1.github.io/ai-support-chatbot/)**
+
 ![Agent inbox with a refund waiting for approval](docs/screenshots/inbox.png)
 
 FastAPI, React and Claude. Without an API key it runs offline and quotes the help center directly.
@@ -74,6 +76,10 @@ Measured on held-out messages, and CI fails if it drops. Full report: [`results.
 | Right article in the top three | 69.6% | 88.0% |
 | Handing over, precision | 47.3% | 76.5% |
 | Handing over, recall | 89.7% | 100% |
+
+### Live demo
+
+`make demo` builds the static version into `frontend/demo-dist`. It has no server: the rules in [`backend/app`](backend/app) also exist in TypeScript, in [`frontend/demo/server`](frontend/demo/server), and run in the page on the same articles, orders and thresholds. It uses the keyword methods, because the embedding model is too large to download for a demo. The build records replies of the real API and stops if the TypeScript version answers any of them differently.
 
 `make test` runs the tests, `make eval` the measurement, `make tune` the threshold search on the separate dev set.
 

@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet } from "react-router-dom";
 import { api } from "../api";
 import { initials } from "../format";
 import { Mark } from "../Mark";
+import { demo } from "../runtime";
 import { SessionGate, useSession } from "../session";
 import { Loading, MenuItem, Popover, Toasts, usePolling, useToast } from "../ui";
 
@@ -77,6 +78,7 @@ function AboutText() {
       <p>Fernway and everyone in it are fictional.</p>
       <Link className="link block" to="/">Open the store</Link>
       <a className="link block" href={REPO} target="_blank" rel="noreferrer">Source on GitHub</a>
+      {demo && <button className="link block" onClick={demo.startOver}>Start over</button>}
     </div>
   );
 }

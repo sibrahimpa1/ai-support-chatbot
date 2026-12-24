@@ -1,4 +1,4 @@
-.PHONY: install dev api web test eval tune build docker
+.PHONY: install dev api web test demo eval tune docker
 
 # Sample data, one-click staff sign-in and on-screen codes for local runs.
 DEMO_MODE ?= true
@@ -22,6 +22,10 @@ web:
 test:  ## Backend tests + frontend type-check and build
 	cd backend && uv run pytest -q
 	cd frontend && npm run build
+
+demo:  ## Build the static live demo into frontend/demo-dist and compare it with the server
+	cd backend && uv run python -m demo.export && uv run python -m demo.record
+	cd frontend && npm run test:demo && npm run build:demo
 
 eval:  ## Measure NLP quality on the held-out test set (writes backend/eval/results.md)
 	cd backend && uv run python -m eval.run_eval

@@ -1,8 +1,9 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import "./index.css";
 import Storefront from "./pages/Storefront";
+import { Router } from "./runtime";
 import ChatWidget from "./widget/ChatWidget";
 
 // The workspace loads on demand, keeping the widget small.
@@ -15,7 +16,7 @@ const Settings = lazy(() => import("./workspace/Settings"));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter>
+    <Router>
       <Suspense fallback={null}>
         <Routes>
           <Route path="/" element={<Storefront />} />
@@ -42,6 +43,6 @@ createRoot(document.getElementById("root")!).render(
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
-    </BrowserRouter>
+    </Router>
   </StrictMode>,
 );

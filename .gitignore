@@ -18,6 +18,8 @@ backend/data/*.db-*
 # Node
 node_modules/
 frontend/dist/
+frontend/demo-dist/
+frontend/demo/generated/
 *.tsbuildinfo
 
 # OS / editors

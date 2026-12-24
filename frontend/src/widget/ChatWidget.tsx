@@ -25,7 +25,7 @@ const WELCOME: Message = {
   meta: null,
 };
 
-function load(): Chat | null {
+export function savedChat(): Chat | null {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
     return saved?.id && saved?.token ? saved : null;
@@ -51,7 +51,7 @@ interface Props {
 
 export default function ChatWidget({ mode = "floating", defaultOpen = false }: Props) {
   const [open, setOpen] = useState(defaultOpen || mode === "embedded");
-  const [chat, setChat] = useState<Chat | null>(load);
+  const [chat, setChat] = useState<Chat | null>(savedChat);
   const [messages, setMessages] = useState<Message[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [waiting, setWaiting] = useState(false);
