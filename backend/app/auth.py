@@ -43,6 +43,12 @@ class Accounts:
     def all(self) -> list[dict[str, Any]]:
         return [self.public(r) for r in self.store.query("SELECT * FROM staff ORDER BY id")]
 
+    def update(self, staff_id: int, skills: list[str] | None, capacity: int | None) -> None:
+        if skills is not None:
+            self.store.execute("UPDATE staff SET skills = ? WHERE id = ?", (json.dumps(skills), staff_id))
+        if capacity is not None:
+            self.store.execute("UPDATE staff SET capacity = ? WHERE id = ?", (capacity, staff_id))
+
     def by_password(self, email: str, password: str) -> dict[str, Any] | None:
         row = self.store.one("SELECT * FROM staff WHERE email = ?", (email.strip().lower(),))
         ok = check_password(password, row["password_hash"] if row else None)

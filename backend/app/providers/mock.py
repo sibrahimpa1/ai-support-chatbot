@@ -54,7 +54,8 @@ class MockProvider:
                 confidence=0.95,
             )
 
-        if request.orders:
+        # "Cancel FW-10235" or "charged twice for FW-10239" is not a question about the parcel.
+        if request.orders and nlu.intent in ("order_status", "shipping", "product_info", "greeting", "other"):
             lines = [format_order(oid, o) for oid, o in request.orders.items()]
             return GenerationResult(
                 answer=" ".join(lines) + " Anything else I can help with?",

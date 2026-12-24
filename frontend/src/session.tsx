@@ -3,6 +3,7 @@ import { api, type Session } from "./api";
 
 interface SessionValue extends Session {
   staff: NonNullable<Session["staff"]>;
+  reload: () => Promise<void>;
   switchTo: (staffId: number) => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -54,6 +55,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   const value: SessionValue = {
     ...session,
     staff: session.staff,
+    reload: load,
     switchTo: async (id) => {
       await api.demoSignIn(id);
       await load();
@@ -90,18 +92,18 @@ function SignIn({ onDone }: { onDone: () => void }) {
 
   return (
     <main className="flex min-h-full items-center justify-center p-6">
-      <form onSubmit={submit} className="w-full max-w-xs space-y-4">
+      <form onSubmit={submit} className="panel w-full max-w-xs space-y-4 p-6">
         <h1 className="text-xl font-semibold">Fernway Support</h1>
         <label className="block text-sm font-medium">
           Email
-          <input name="email" type="email" autoComplete="username" required autoFocus className="field mt-1 w-full" />
+          <input name="email" type="email" autoComplete="username" required autoFocus className="field mt-1 block w-full" />
         </label>
         <label className="block text-sm font-medium">
           Password
-          <input name="password" type="password" autoComplete="current-password" required className="field mt-1 w-full" />
+          <input name="password" type="password" autoComplete="current-password" required className="field mt-1 block w-full" />
         </label>
         {error && (
-          <p role="alert" className="text-sm text-red-700">
+          <p role="alert" className="text-sm text-late">
             {error}
           </p>
         )}

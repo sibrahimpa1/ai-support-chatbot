@@ -1,7 +1,26 @@
-{
-  "FW-10234": {"customer": "Alex", "status": "Shipped", "carrier": "UPS", "tracking": "1Z999AA10123456784", "items": ["Ridgeline 2P Tent", "Trail Mug"], "eta": "Thursday", "total": 289.0},
-  "FW-10235": {"customer": "Sam", "status": "Processing", "carrier": null, "tracking": null, "items": ["Summit Rain Jacket (M)"], "eta": "ships within 24 hours", "total": 159.0},
-  "FW-10236": {"customer": "Jordan", "status": "Delivered", "carrier": "USPS", "tracking": "9400111899223344556677", "items": ["Cascade 45L Backpack"], "eta": "delivered Monday", "total": 179.0},
-  "FW-10237": {"customer": "Riley", "status": "Out for delivery", "carrier": "FedEx", "tracking": "771234567890", "items": ["Basecamp Hiking Boots (10.5)", "Wool Socks x3"], "eta": "today by 8 PM", "total": 214.5},
-  "FW-10238": {"customer": "Casey", "status": "Cancelled", "carrier": null, "tracking": null, "items": ["Drift Inflatable Kayak"], "eta": null, "total": 499.0}
-}
+[
+  {"id": "FW-10234", "customer": "Alex Kim", "email": "alex@example.com", "status": "Shipped", "placed_minutes_ago": 2900, "carrier": "UPS", "tracking": "1Z999AA10123456784", "eta": "Thursday",
+   "items": [{"name": "Ridgeline 2P Tent", "price": 24900}, {"name": "Trail Mug", "price": 4000}],
+   "address": {"line1": "18 Juniper Lane", "city": "Boulder", "region": "CO", "postcode": "80302"}, "payments": [28900]},
+  {"id": "FW-10235", "customer": "Sam Rivera", "email": "sam@example.com", "status": "Processing", "placed_minutes_ago": 12, "eta": "ships within 24 hours",
+   "items": [{"name": "Summit Rain Jacket (M)", "price": 15900}],
+   "address": {"line1": "402 Alder Street", "city": "Portland", "region": "OR", "postcode": "97205"}, "payments": [15900]},
+  {"id": "FW-10236", "customer": "Jordan Lee", "email": "jordan@example.com", "status": "Delivered", "placed_minutes_ago": 8600, "delivered_minutes_ago": 3000, "carrier": "USPS", "tracking": "9400111899223344556677", "eta": "delivered Monday",
+   "items": [{"name": "Cascade 45L Backpack", "price": 17900}],
+   "address": {"line1": "77 Harbor Road", "city": "Portland", "region": "ME", "postcode": "04101"}, "payments": [17900]},
+  {"id": "FW-10237", "customer": "Riley Chen", "email": "riley@example.com", "status": "Out for delivery", "placed_minutes_ago": 4400, "carrier": "FedEx", "tracking": "771234567890", "eta": "today by 8 PM",
+   "items": [{"name": "Basecamp Hiking Boots (10.5)", "price": 18900}, {"name": "Wool Socks x3", "price": 2550}],
+   "address": {"line1": "9 Canyon Court", "city": "Tucson", "region": "AZ", "postcode": "85701"}, "payments": [21450]},
+  {"id": "FW-10238", "customer": "Casey Novak", "email": "casey@example.com", "status": "Cancelled", "placed_minutes_ago": 20000, "eta": null,
+   "items": [{"name": "Drift Inflatable Kayak", "price": 49900}],
+   "address": {"line1": "250 Lakeview Drive", "city": "Madison", "region": "WI", "postcode": "53703"}, "payments": []},
+  {"id": "FW-10239", "customer": "Morgan Diaz", "email": "morgan@example.com", "status": "Delivered", "placed_minutes_ago": 11500, "delivered_minutes_ago": 5800, "carrier": "UPS", "tracking": "1Z999AA10198765432", "eta": "delivered Saturday",
+   "items": [{"name": "Ember Headlamp", "price": 4800}],
+   "address": {"line1": "31 Mission Way", "city": "San Diego", "region": "CA", "postcode": "92101"}, "payments": [4800, 4800]},
+  {"id": "FW-10240", "customer": "Avery Shah", "email": "avery@example.com", "status": "Delivered", "placed_minutes_ago": 118000, "delivered_minutes_ago": 110000, "carrier": "UPS", "tracking": "1Z999AA10155555555", "eta": "delivered in October", "rewards": true,
+   "items": [{"name": "Alpine Sleeping Bag", "price": 22900}, {"name": "Trail Stove", "price": 6900}],
+   "address": {"line1": "5 Orchard Street", "city": "Ithaca", "region": "NY", "postcode": "14850"}, "payments": [29800]},
+  {"id": "FW-10241", "customer": "Alex Kim", "email": "alex@example.com", "status": "Delivered", "placed_minutes_ago": 30000, "delivered_minutes_ago": 24000, "carrier": "UPS", "tracking": "1Z999AA10177777777", "eta": "delivered two weeks ago",
+   "items": [{"name": "Trail Stove", "price": 6900}, {"name": "Titanium Pot", "price": 5200}],
+   "address": {"line1": "18 Juniper Lane", "city": "Boulder", "region": "CO", "postcode": "80302"}, "payments": [12100]}
+]

@@ -27,11 +27,16 @@ def test_order_lookup(client):
     assert not body["escalated"]
 
 
+def test_order_number_does_not_turn_every_question_into_tracking(client, visitor):
+    visitor.say("I was charged twice for order FW-10239")
+    assert visitor.ticket()["category"] == "billing"
+
+
 def test_request_for_human_creates_ticket(client, visitor):
     visitor.say("Hi")
     body = visitor.say("I want to talk to a real person")
     assert body["escalated"]
-    ticket = body["ticket"]
+    ticket = visitor.ticket()
     assert ticket["reason"] == "Customer requested a human agent"
     assert client.get("/api/tickets").json()[0]["id"] == ticket["id"]
 
@@ -40,10 +45,11 @@ def test_request_for_human_creates_ticket(client, visitor):
     assert follow_up["reply"] is None
 
 
-def test_off_topic_question_escalates_on_low_confidence(client):
-    body = chat(client, "Can you recommend a good dentist in Chicago?")
+def test_off_topic_question_escalates_on_low_confidence(visitor):
+    body = visitor.say("Can you recommend a good dentist in Chicago?")
     assert body["escalated"]
-    assert "Low confidence" in body["ticket"]["reason"] or "No matching" in body["ticket"]["reason"]
+    reason = visitor.ticket()["reason"]
+    assert "Low confidence" in reason or "No matching" in reason
 
 
 def test_agent_reply_and_resolution_flow(client, visitor):

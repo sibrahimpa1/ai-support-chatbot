@@ -73,7 +73,8 @@ def test_internal_notes_and_tokens_never_reach_the_customer(client, visitor):
 
 
 def test_cross_site_write_is_refused(client, visitor):
-    ticket = visitor.say("I need a human")["ticket"]
+    visitor.say("I need a human")
+    ticket = visitor.ticket()
     url = f"/api/tickets/{ticket['id']}"
     evil = client.patch(url, json={"priority": "low"}, headers={"Origin": "https://evil.example"})
     assert evil.status_code == 403
@@ -176,7 +177,8 @@ def test_bot_answer_is_dropped_when_a_person_took_over_meanwhile(settings):
 
 
 def test_resolving_twice_tells_the_customer_once(client, visitor):
-    ticket = visitor.say("I need a human")["ticket"]
+    visitor.say("I need a human")
+    ticket = visitor.ticket()
     for _ in range(2):
         client.patch(f"/api/tickets/{ticket['id']}", json={"status": "resolved"})
     messages = visitor.get("messages").json()["messages"]
@@ -187,7 +189,8 @@ def test_resolving_twice_tells_the_customer_once(client, visitor):
 
 
 def test_stale_ticket_update_is_a_conflict(client, visitor):
-    ticket = visitor.say("I need a human")["ticket"]
+    visitor.say("I need a human")
+    ticket = visitor.ticket()
     url = f"/api/tickets/{ticket['id']}"
     assert client.patch(url, json={"priority": "high", "version": ticket["version"]}).status_code == 200
     assert client.patch(url, json={"priority": "low", "version": ticket["version"]}).status_code == 409
@@ -195,7 +198,8 @@ def test_stale_ticket_update_is_a_conflict(client, visitor):
 
 
 def test_replies_are_signed_with_the_session_not_the_request(client, visitor):
-    ticket = visitor.say("I need a human")["ticket"]
+    visitor.say("I need a human")
+    ticket = visitor.ticket()
     sign_in(client, "Luis")
     sent = client.post(f"/api/tickets/{ticket['id']}/reply",
                        json={"content": "Hello", "agent": "Maya Lindqvist"}).json()

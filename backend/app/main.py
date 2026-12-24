@@ -12,13 +12,18 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
+from app import sla
+from app.actions import ActionError
 from app.auth import COOKIE, SESSION_HOURS, Accounts
 from app.config import BASE_DIR, Settings, get_settings
 from app.engine import SupportEngine
+from app.intents import INTENTS, extract_order_ids
+from app.policy import KINDS, REFUND_REASONS, Limits
 from app.providers import build_provider
+from app.reports import report
 from app.security import BodyLimit, RateLimiter, SecurityHeaders
 from app.seed import seed_demo_data, seed_staff
-from app.store import Conflict, Store, iso, utcnow
+from app.store import Conflict, Store, iso, parse, utcnow
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("app")
@@ -49,6 +54,93 @@ class TicketUpdate(BaseModel):
 
 class AgentReply(BaseModel):
     content: Text
+    # The newest message the agent had on screen. Newer ones turn the reply into a conflict.
+    last_message_id: int | None = None
+    client_id: ClientId | None = None
+
+
+class Note(BaseModel):
+    content: Text
+
+
+class Assignment(BaseModel):
+    staff_id: int | None
+    version: int | None = None
+
+
+class Bulk(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+    status: Literal["resolved"] | None = None
+    priority: Literal["low", "normal", "high", "urgent"] | None = None
+    staff_id: int | None = None
+
+
+class Heartbeat(BaseModel):
+    typing: bool = False
+
+
+class Availability(BaseModel):
+    status: Literal["available", "away"]
+
+
+class StaffUpdate(BaseModel):
+    skills: list[str] | None = Field(default=None, max_length=20)
+    capacity: int | None = Field(default=None, ge=1, le=30)
+
+
+class VerifyStart(BaseModel):
+    order_id: str = Field(pattern=r"^\s*[Ff][Ww]-?\s?\d{5}\s*$")
+    email: str = Field(min_length=3, max_length=120, pattern=r"^\s*[^@\s]+@[^@\s]+\s*$")
+
+
+class VerifyConfirm(BaseModel):
+    verification_id: str = Field(max_length=64)
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+
+
+class Address(BaseModel):
+    line1: Line
+    city: Line
+    region: Line
+    postcode: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9 -]{3,10}$")]
+
+
+class ActionRequest(BaseModel):
+    order_id: str = Field(max_length=20)
+    kind: Literal[KINDS]
+    reason: Literal[REFUND_REASONS] | None = None
+    items: list[int] = Field(default=[], max_length=50)
+    address: Address | None = None
+    amount: int | None = Field(default=None, ge=1, le=1_000_000)  # cents, staff goodwill only
+
+    def params(self) -> dict[str, Any]:
+        if self.kind == "refund":
+            if self.reason is None:
+                raise HTTPException(422, "Choose a reason")
+            extra = {"amount": self.amount} if self.reason == "goodwill" else {}
+            return {"reason": self.reason, "items": self.items} | extra
+        if self.kind == "change_address":
+            if self.address is None:
+                raise HTTPException(422, "Enter the new address")
+            return {"address": self.address.model_dump()}
+        return {}
+
+
+class DecisionRequest(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=500)
+
+
+class LimitsUpdate(BaseModel):
+    auto_refund: int = Field(ge=0, le=100_000)
+    auto_refund_30d: int = Field(ge=0, le=500_000)
+    agent_refund: int = Field(ge=0, le=500_000)
+    change_window_minutes: int = Field(ge=0, le=1_440)
+    claim_days: int = Field(ge=0, le=365)
+    claim_days_rewards: int = Field(ge=0, le=365)
 
 
 class SignIn(BaseModel):
@@ -67,17 +159,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         store = Store(settings.database_path)
-        accounts = Accounts(store)
+        engine = SupportEngine(settings, store, build_provider(settings))
+        accounts = engine.accounts
         if settings.demo_mode:
             seed_staff(accounts)
             if settings.seed_demo_data:
-                seed_demo_data(store)
+                seed_demo_data(engine)
         elif settings.admin_email and settings.admin_password and not accounts.all():
             accounts.create("Admin", settings.admin_email, "lead", settings.admin_password)
         if not accounts.all():
             log.warning("No staff accounts. Set ADMIN_EMAIL and ADMIN_PASSWORD, or DEMO_MODE=true.")
-        app.state.store, app.state.accounts = store, accounts
-        app.state.engine = SupportEngine(settings, store, build_provider(settings))
+        app.state.store, app.state.accounts, app.state.engine = store, accounts, engine
         log.info("LLM provider: %s", app.state.engine.provider.name)
         yield
         store.close()
@@ -87,13 +179,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     app.add_middleware(BodyLimit, max_bytes=settings.max_body_bytes)
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True,
-                       allow_methods=["GET", "POST", "PATCH", "DELETE"],
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Content-Type", "X-Conversation-Token"])
     app.add_middleware(SecurityHeaders, widget_ancestors=settings.widget_origins)
 
     @app.exception_handler(Conflict)
     async def conflict(_: Request, exc: Conflict):
         return JSONResponse({"detail": str(exc)}, 409)
+
+    @app.exception_handler(ActionError)
+    async def refused(_: Request, exc: ActionError):
+        return JSONResponse({"detail": str(exc)}, 422)
 
     # Dependencies -----------------------------------------------------------
 
@@ -128,6 +224,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     Staff = Annotated[dict, Depends(staff)]
 
+    def lead(member: Staff) -> dict[str, Any]:
+        if member["role"] != "lead":
+            raise HTTPException(403, "Only a team lead can do this")
+        return member
+
+    Lead = Annotated[dict, Depends(lead)]
+
     def customer(conv_id: str,
                  x_conversation_token: Annotated[str | None, Header()] = None) -> dict[str, Any]:
         """The customer's own conversation. A wrong id and a wrong token look the same."""
@@ -149,6 +252,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if ticket is None:
             raise HTTPException(404, "Ticket not found")
         return ticket
+
+    def for_customer(message: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Customers see the words, not the confidence, intent or staff surnames."""
+        if message is None:
+            return None
+        titles = {c.id: c.title for c in engine().retriever.chunks}
+        return {k: message[k] for k in ("id", "role", "content", "created_at", "meta")} | {
+            "author": (message["author"] or "").split(" ")[0] or None,
+            "sources": [titles[s] for s in message["sources"] if s in titles]}
 
     # Health -----------------------------------------------------------------
 
@@ -215,16 +327,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             limit(f"chat:{body.conversation_id}", 20, 60)
         else:
             limit(f"new-chat:{client_ip(request)}", 20, 600)
-        return engine().handle_message(body.message, body.conversation_id, body.customer_name,
-                                       body.customer_email, body.client_id)
+        res = engine().handle_message(body.message, body.conversation_id, body.customer_name,
+                                      body.customer_email, body.client_id)
+        return {
+            "conversation_id": res["conversation_id"], "token": res["token"],
+            "escalated": res["escalated"], "ticket_id": res["ticket"]["id"] if res["ticket"] else None,
+            "user_message": for_customer(res["user_message"]), "reply": for_customer(res["reply"]),
+        }
 
     @app.get("/api/conversations/{conv_id}/messages")
     def conversation_messages(conv: Customer, after: int = 0):
-        return {"status": conv["status"], "messages": store().get_messages(conv["id"], after)}
+        ticket = store().open_ticket_for(conv["id"])
+        email = engine().actions.verified_email(conv)
+        return {"status": conv["status"], "ticket_id": ticket["id"] if ticket else None,
+                "agent": (ticket["assignee"] or "").split(" ")[0] or None if ticket else None,
+                "verified": email is not None,
+                "messages": [for_customer(m) for m in store().get_messages(conv["id"], after)]}
 
     @app.post("/api/conversations/{conv_id}/escalate")
     def escalate(conv: Customer):
-        return engine().escalate_manually(conv["id"])
+        return {"ticket_id": engine().escalate_manually(conv["id"])["id"]}
 
     @app.post("/api/conversations/{conv_id}/feedback")
     def feedback(conv: Customer, body: FeedbackRequest):
@@ -234,7 +356,65 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store().update_conversation(conv["id"], **fields)
         return {"ok": True}
 
+    # Identity and order actions, for the customer ------------------------------
+
+    def address_line(a: dict[str, str]) -> str:
+        return f"{a['line1']}, {a['city']}, {a['region']} {a['postcode']}"
+
+    def order_view(conv: dict[str, Any], order: dict[str, Any], actor: str) -> dict[str, Any]:
+        keep = ("id", "customer", "status", "eta", "carrier", "tracking", "items", "address", "total",
+                "paid", "payments", "refunded", "placed_at", "delivered_at", "rewards")
+        return {k: order[k] for k in keep} | {"address_line": address_line(order["address"]),
+                                              "options": engine().actions.options(conv, order, actor)}
+
+    def action_view(action: dict[str, Any], internal: bool = False) -> dict[str, Any]:
+        keep = ["id", "order_id", "kind", "title", "amount", "state", "params", "created_at", "note"]
+        if internal:
+            keep += ["decision", "requested_by", "requested_by_id", "decided_by", "executed_at"]
+        view = {k: action[k] for k in keep}
+        view["needs_approval"] = action["decision"]["outcome"] == "approval"
+        if action["kind"] == "change_address":
+            view["address_line"] = address_line(action["params"]["address"])
+        if internal:
+            view["reversible"] = action["state"] == "executed" and action["before"] is not None
+        return view
+
+    @app.post("/api/conversations/{conv_id}/verify")
+    def verify(conv: Customer, body: VerifyStart, request: Request):
+        limit(f"verify:{conv['id']}", 5, 900)
+        limit(f"verify:{client_ip(request)}", 20, 3600)
+        order_id = "FW-" + body.order_id.strip()[-5:]
+        return engine().actions.start_verification(conv["id"], order_id, body.email)
+
+    @app.post("/api/conversations/{conv_id}/verify/confirm")
+    def verify_confirm(conv: Customer, body: VerifyConfirm, request: Request):
+        limit(f"code:{client_ip(request)}", 30, 900)
+        engine().actions.confirm_verification(conv["id"], body.verification_id, body.code)
+        return {"verified": True}
+
+    @app.get("/api/conversations/{conv_id}/orders")
+    def my_orders(conv: Customer):
+        email = engine().actions.verified_email(conv)
+        if email is None:
+            raise HTTPException(403, "Verify an order first")
+        return [order_view(conv, o, "customer") for o in engine().orders.for_email(email)]
+
+    @app.post("/api/conversations/{conv_id}/actions")
+    def request_action(conv: Customer, body: ActionRequest):
+        limit(f"action:{conv['id']}", 20, 600)
+        return action_view(engine().actions.quote(conv, body.order_id, body.kind, body.params()))
+
+    @app.post("/api/conversations/{conv_id}/actions/{action_id}/confirm")
+    def confirm_action(conv: Customer, action_id: str):
+        return action_view(engine().confirm_action(conv, action_id))
+
     # Support team -----------------------------------------------------------
+
+    def ticket_view(ticket: dict[str, Any], viewers: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        if viewers is None:
+            viewers = engine().router.present()
+        return ticket | {"sla": sla.state(ticket, utcnow()),
+                         "viewers": [v for v in viewers if v["ticket_id"] == ticket["id"]]}
 
     @app.get("/api/conversations")
     def conversations(_: Staff, status: str | None = None, q: str | None = Query(None, max_length=100),
@@ -246,46 +426,238 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         conv = conversation_or_404(conv_id)
         conv.pop("token_hash")
         return conv | {"messages": store().get_messages(conv_id, internal=True),
-                       "tickets": store().list_tickets(conversation_id=conv_id)}
+                       "tickets": [ticket_view(t) for t in store().list_tickets(conversation_id=conv_id)]}
+
+    @app.post("/api/conversations/{conv_id}/take-over")
+    def take_over(conv_id: str, member: Staff):
+        """Step into a chat the bot is handling."""
+        conversation_or_404(conv_id)
+        with store().tx():
+            ticket = engine().escalate_manually(conv_id, "Taken over by the team")
+            if ticket["assignee_id"] != member["id"]:
+                engine().router.give(ticket["id"], member, member["name"])
+            store().log(member["name"], "ticket.taken", f"#{ticket['id']}")
+            return ticket_view(ticket_or_404(ticket["id"]))
 
     @app.get("/api/tickets")
     def tickets(_: Staff, status: str | None = None):
-        return store().list_tickets(status)
+        """Open work first, the reply due soonest at the top."""
+        viewers = engine().router.present()
+        rows = [ticket_view(t, viewers) for t in store().list_tickets(status)]
+        return sorted(rows, key=lambda t: (
+            t["status"] == "resolved", t["sla"]["phase"] == "resolve",
+            t["sla"]["due_at"] if t["status"] != "resolved" else "",
+            -(parse(t["resolved_at"]).timestamp() if t["resolved_at"] else 0)))
+
+    def set_ticket(ticket_id: int, fields: dict[str, Any], member: dict[str, Any],
+                   version: int | None = None) -> None:
+        """Change status or priority. Call inside a transaction."""
+        ticket = ticket_or_404(ticket_id)
+        fields = {k: v for k, v in fields.items() if ticket[k] != v}
+        if not fields:
+            return
+        conv_id = ticket["conversation_id"]
+        log_detail = ", ".join(f"{k}: {v}" for k, v in fields.items())
+        if fields.get("status") == "resolved":
+            fields["resolved_at"] = iso(utcnow())
+            store().update_conversation(conv_id, status="closed")
+            store().add_message(conv_id, "system", "The support team marked this conversation as resolved.")
+        elif "status" in fields and ticket["status"] == "resolved":
+            other = store().open_ticket_for(conv_id)
+            if other:
+                raise Conflict(f"This customer already has open ticket #{other['id']}")
+            fields["resolved_at"] = None
+            store().update_conversation(conv_id, status="escalated")
+            store().add_message(conv_id, "system", "The support team reopened this conversation.")
+        store().update_ticket(ticket_id, version, **fields)
+        store().log(member["name"], "ticket.updated", f"#{ticket_id}", log_detail)
 
     @app.patch("/api/tickets/{ticket_id}")
     def update_ticket(ticket_id: int, body: TicketUpdate, member: Staff):
         with store().tx():
-            ticket = ticket_or_404(ticket_id)
-            fields = body.model_dump(exclude_none=True, exclude={"version"})
-            if fields.get("status") == "resolved" and ticket["status"] != "resolved":
-                fields["resolved_at"] = iso(utcnow())
-                store().update_conversation(ticket["conversation_id"], status="closed")
-                store().add_message(ticket["conversation_id"], "system",
-                                    "The support team marked this conversation as resolved.")
-            if fields:
-                store().update_ticket(ticket_id, body.version, **fields)
-                store().log(member["name"], "ticket.update", f"#{ticket_id}",
-                            ", ".join(f"{k}: {v}" for k, v in fields.items() if k != "resolved_at"))
-            return store().get_ticket(ticket_id)
+            set_ticket(ticket_id, body.model_dump(exclude_none=True, exclude={"version"}), member, body.version)
+            engine().router.drain()
+            return ticket_view(ticket_or_404(ticket_id))
+
+    @app.post("/api/tickets/bulk")
+    def bulk(body: Bulk, member: Staff):
+        """All of the selected tickets change, or none of them."""
+        fields = {k: v for k, v in (("status", body.status), ("priority", body.priority)) if v}
+        with store().tx():
+            for ticket_id in dict.fromkeys(body.ids):
+                if body.staff_id is not None:
+                    give(ticket_id, body.staff_id, member)
+                set_ticket(ticket_id, fields, member)
+            engine().router.drain()
+        return {"changed": len(set(body.ids))}
+
+    def give(ticket_id: int, staff_id: int | None, member: dict[str, Any], version: int | None = None) -> None:
+        ticket_or_404(ticket_id)
+        person = accounts().get(staff_id) if staff_id is not None else None
+        if staff_id is not None and person is None:
+            raise HTTPException(404, "No such person")
+        engine().router.give(ticket_id, person, member["name"], version)
+        store().log(member["name"], "ticket.assigned", f"#{ticket_id}", person["name"] if person else "queue")
+
+    @app.post("/api/tickets/{ticket_id}/assign")
+    def assign(ticket_id: int, body: Assignment, member: Staff):
+        with store().tx():
+            give(ticket_id, body.staff_id, member, body.version)
+            return ticket_view(ticket_or_404(ticket_id))
 
     @app.post("/api/tickets/{ticket_id}/reply")
     def reply(ticket_id: int, body: AgentReply, member: Staff):
         with store().tx():
             ticket = ticket_or_404(ticket_id)
-            message = store().add_message(ticket["conversation_id"], "agent", body.content,
-                                          author=member["name"])
+            conv_id = ticket["conversation_id"]
+            if body.client_id and (sent := store().message_by_client_id(conv_id, body.client_id)):
+                return sent
+            if ticket["status"] == "resolved":
+                raise Conflict("This ticket is resolved. Reopen it to reply.")
+            if body.last_message_id is not None:
+                newer = [m for m in store().get_messages(conv_id, body.last_message_id)
+                         if m["role"] in ("agent", "user")]
+                if newer:
+                    who = newer[-1]["author"] or "The customer"
+                    raise Conflict(f"{who} wrote while you were typing. Check the new message first.")
+            message = store().add_message(conv_id, "agent", body.content, author=member["name"],
+                                          client_id=body.client_id)
             fields: dict = {}
             if not ticket["first_agent_reply_at"]:
                 fields["first_agent_reply_at"] = message["created_at"]
             if ticket["status"] == "open":
-                fields |= {"status": "in_progress", "assignee": ticket["assignee"] or member["name"],
-                           "assignee_id": ticket["assignee_id"] or member["id"]}
+                fields["status"] = "in_progress"
+            if not ticket["assignee_id"]:
+                fields |= {"assignee": member["name"], "assignee_id": member["id"]}
             store().update_ticket(ticket_id, **fields)
             return message
+
+    @app.post("/api/tickets/{ticket_id}/notes")
+    def note(ticket_id: int, body: Note, member: Staff):
+        ticket = ticket_or_404(ticket_id)
+        return store().add_message(ticket["conversation_id"], "note", body.content, author=member["name"])
+
+    @app.post("/api/tickets/{ticket_id}/draft")
+    def draft(ticket_id: int, member: Staff):
+        limit(f"draft:{member['id']}", 30, 300)
+        suggestion = engine().draft_reply(ticket_or_404(ticket_id)["conversation_id"])
+        if suggestion is None:
+            raise HTTPException(422, "The customer has not written anything yet")
+        return suggestion
+
+    @app.post("/api/tickets/{ticket_id}/presence")
+    def presence(ticket_id: int, body: Heartbeat, member: Staff):
+        ticket_or_404(ticket_id)
+        return engine().router.seen(ticket_id, member["id"], body.typing)
+
+    @app.delete("/api/tickets/{ticket_id}/presence")
+    def leave(ticket_id: int, member: Staff):
+        engine().router.left(ticket_id, member["id"])
+        return {"ok": True}
+
+    @app.get("/api/tickets/{ticket_id}/context")
+    def context(ticket_id: int, member: Staff):
+        """Everything about the customer that helps answer: orders, requests, earlier chats."""
+        ticket = ticket_or_404(ticket_id)
+        conv = conversation_or_404(ticket["conversation_id"])
+        email = engine().actions.verified_email(conv)
+        found = {o["id"]: o for o in engine().orders.for_email(email)} if email else {}
+        for m in store().get_messages(conv["id"]):
+            if m["role"] == "user":
+                for oid in extract_order_ids(m["content"]):
+                    if oid not in found and (o := engine().orders.get(oid)):
+                        found[oid] = o
+        earlier = store().query(
+            "SELECT id, intent, status, created_at FROM conversations WHERE customer_email = ?"
+            " AND id != ? ORDER BY created_at DESC LIMIT 5", (conv["customer_email"], conv["id"])
+        ) if conv["customer_email"] else []
+        return {
+            "verified": email is not None,
+            "orders": [order_view(conv, o, member["role"]) | {"mine": o["email"] == conv["customer_email"]}
+                       for o in found.values()],
+            "actions": [action_view(a, internal=True) for a in engine().actions.for_conversation(conv["id"])],
+            "earlier": earlier,
+        }
+
+    @app.post("/api/tickets/{ticket_id}/request-verification")
+    def request_verification(ticket_id: int, member: Staff):
+        ticket = ticket_or_404(ticket_id)
+        return store().add_message(ticket["conversation_id"], "system",
+                                   f"{member['name'].split(' ')[0]} asked you to confirm it's you.",
+                                   meta={"offer": {"kind": "verify", "reason": None}})
+
+    @app.post("/api/tickets/{ticket_id}/actions")
+    def staff_action(ticket_id: int, body: ActionRequest, member: Staff, dry_run: bool = False):
+        """With dry_run, returns the decision and its rules without doing anything."""
+        conv = conversation_or_404(ticket_or_404(ticket_id)["conversation_id"])
+        if dry_run:
+            order = engine().orders.get(body.order_id)
+            if order is None:
+                raise HTTPException(404, "Order not found")
+            return engine().actions.evaluate(conv, order, body.kind, body.params(), member["role"]).as_dict()
+        with store().tx():
+            quoted = engine().actions.quote(conv, body.order_id, body.kind, body.params(), member)
+            return action_view(engine().confirm_action(conv, quoted["id"], member), internal=True)
+
+    @app.post("/api/actions/{action_id}/decision")
+    def decide(action_id: str, body: DecisionRequest, member: Staff):
+        return action_view(engine().actions.decide(action_id, member, body.approve, body.note.strip()), internal=True)
+
+    @app.post("/api/actions/{action_id}/reverse")
+    def reverse(action_id: str, member: Staff):
+        return action_view(engine().actions.reverse(action_id, member), internal=True)
+
+    # Team and settings --------------------------------------------------------
+
+    @app.get("/api/team")
+    def team(_: Staff):
+        load = engine().router.loads()
+        return [p | {"load": load.get(p["id"], 0)} for p in accounts().all()]
+
+    @app.post("/api/me/availability")
+    def availability(body: Availability, member: Staff):
+        moved = engine().router.set_status(member, body.status)
+        store().log(member["name"], "staff.status", member["name"], body.status)
+        return {"status": body.status, "returned": moved}
+
+    @app.patch("/api/team/{staff_id}")
+    def update_person(staff_id: int, body: StaffUpdate, member: Lead):
+        if accounts().get(staff_id) is None:
+            raise HTTPException(404, "No such person")
+        if body.skills is not None and not set(body.skills) <= set(INTENTS):
+            raise HTTPException(422, "Unknown skill")
+        with store().tx():
+            accounts().update(staff_id, body.skills, body.capacity)
+            store().log(member["name"], "staff.updated", accounts().get(staff_id)["name"],
+                        f"capacity {body.capacity}" if body.capacity else "skills")
+            engine().router.drain()
+        return accounts().get(staff_id)
+
+    @app.get("/api/settings/limits")
+    def limits(_: Staff):
+        return engine().actions.limits().__dict__
+
+    @app.put("/api/settings/limits")
+    def set_limits(body: LimitsUpdate, member: Lead):
+        with store().tx():
+            before = engine().actions.limits().__dict__
+            engine().actions.set_limits(Limits(**body.model_dump()))
+            changes = [f"{k}: {before[k]} to {v}" for k, v in body.model_dump().items() if before[k] != v]
+            if changes:
+                store().log(member["name"], "limits.updated", "Refund limits", ", ".join(changes))
+        return body
+
+    @app.get("/api/audit")
+    def audit(_: Lead, before: int | None = None):
+        return store().query("SELECT * FROM audit WHERE id < ? ORDER BY id DESC LIMIT 50", (before or 2**62,))
 
     @app.get("/api/metrics")
     def metrics(_: Staff, days: int = Query(14, ge=1, le=90)):
         return store().metrics(days)
+
+    @app.get("/api/report")
+    def team_report(_: Staff, days: int = Query(14, ge=1, le=90)):
+        return report(store(), days)
 
     @app.get("/api/model-quality")
     def model_quality(_: Staff):

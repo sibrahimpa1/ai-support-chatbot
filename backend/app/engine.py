@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
+import re
 import secrets
 import threading
 import time
@@ -12,14 +12,18 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from app.actions import Actions
+from app.auth import Accounts
 from app.config import Settings
 from app.embeddings import load_embedder
 from app.intent_model import ActionDetector, IntentClassifier, load_examples
 from app.intents import INTENTS, NLUResult, _analyze_rules, analyze
 from app.knowledge_base import HybridRetriever, Retriever, load_chunks, tokenize
+from app.orders import OrderBook, for_chat
 from app.providers import GenerationRequest, GenerationResult, LLMProvider
 from app.providers.anthropic_provider import ProviderError
 from app.providers.mock import MockProvider
+from app.routing import Router
 from app.store import Store
 
 log = logging.getLogger(__name__)
@@ -68,10 +72,26 @@ def decide_escalation(
     return EscalationDecision(False)
 
 
-def order_status_only(order: dict[str, Any]) -> dict[str, Any]:
-    """All that an order number alone reveals. Order numbers are easy to guess, so items,
-    tracking, address and price never reach the model until the customer proves who they are."""
-    return {"status": order["status"], "eta": order.get("eta")}
+_OFFERS = [
+    ("cancel_order", None, re.compile(r"\b(cancel|call off|back out|undo my order)\b", re.I)),
+    ("change_address", None, re.compile(r"\b(address|street|redirect|instead of home|ship it to)\b", re.I)),
+    ("refund", "duplicate_charge", re.compile(r"\b(charged (me )?(twice|two times)|two charges|double charge)", re.I)),
+    ("refund", "missing", re.compile(r"\bmissing (an? )?(item|items|part|from)\b|\bitems? (is|are) missing\b", re.I)),
+    ("refund", "damaged", re.compile(r"\b(damaged|broken|torn|cracked|dented|smashed|ripped)\b", re.I)),
+]
+
+
+def offer_action(text: str, nlu: NLUResult, has_order: bool, verified: bool) -> dict[str, Any] | None:
+    """The self-service button shown under an answer. It only opens the form: the policy
+    decides what happens, so a wrong guess here costs nothing."""
+    for kind, reason, pattern in _OFFERS:
+        if not pattern.search(text):
+            continue
+        if kind == "refund" and nlu.needs_action or kind != "refund" and nlu.intent == "order_change":
+            return {"kind": kind, "reason": reason}
+    if nlu.intent == "order_status" and has_order and not verified:
+        return {"kind": "track", "reason": None}
+    return None
 
 
 @lru_cache(maxsize=8)
@@ -120,9 +140,10 @@ class SupportEngine:
             settings.bm25_weight,
             settings.action_threshold,
         )
-        self.orders: dict[str, dict[str, Any]] = (
-            json.loads(settings.orders_file.read_text()) if settings.orders_file.exists() else {}
-        )
+        self.orders = OrderBook(store, settings.orders_file)
+        self.accounts = Accounts(store)
+        self.router = Router(store, self.accounts)
+        self.actions = Actions(store, self.orders, demo=settings.demo_mode)
 
         # Messages of one conversation are answered one at a time, in order.
         self._turns = [threading.Lock() for _ in range(64)]
@@ -163,21 +184,9 @@ class SupportEngine:
 
         started = time.perf_counter()
         nlu = analyze(text, self.classifier, self.action_detector)
-        context = self._retrieve(text, history, INTENT_SOURCES.get(nlu.intent, ()))
-        orders = {oid: order_status_only(self.orders[oid])
-                  for oid in nlu.order_ids if oid in self.orders}
-        request = GenerationRequest(
-            company=self.settings.company_name,
-            message=text,
-            history=[
-                {"role": m["role"] if m["role"] == "user" else "assistant", "content": m["content"]}
-                for m in history
-                if m["role"] in ("user", "assistant", "agent")
-            ],
-            context=context,
-            nlu=nlu,
-            orders=orders,
-        )
+        email = self.actions.verified_email(conv)
+        request = self._request(text, history, nlu, email)
+        context, orders = request.context, request.orders
         result, provider_name = self._generate(request)
         if result.intent not in INTENTS:
             result.intent = nlu.intent
@@ -191,6 +200,7 @@ class SupportEngine:
         )
         decision = decide_escalation(nlu, result, self.settings.escalation_threshold, previous_low)
 
+        offer = offer_action(text, nlu, bool(orders), email is not None)
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         with self.store.tx():
             # The model can take seconds. If a person took over meanwhile, drop the bot's answer.
@@ -212,6 +222,7 @@ class SupportEngine:
                 confidence=result.confidence,
                 response_ms=elapsed_ms,
                 sources=result.sources,
+                meta={"offer": offer} if offer else None,
             )
             fields: dict[str, Any] = {"intent": conv["intent"] or result.intent}
             if conv["intent"] in (None, "greeting", "thanks", "other"):
@@ -245,9 +256,34 @@ class SupportEngine:
 
     def escalate_manually(self, conv_id: str, reason: str = "Customer requested a human agent"):
         with self.store.tx():
-            return self._escalate_manually(conv_id, reason)
+            return self._escalate_manually(conv_id, reason, "normal")
 
-    def _escalate_manually(self, conv_id: str, reason: str):
+    def confirm_action(self, conv: dict[str, Any], action_id: str, staff: dict[str, Any] | None = None):
+        """Confirm an action. One that needs a person gets a ticket if there is none yet."""
+        with self.store.tx():
+            action = self.actions.confirm(conv, action_id, staff)
+            if action["state"] == "pending":
+                self._escalate_manually(conv["id"], "Refund needs approval", "high")
+            return action
+
+    def draft_reply(self, conv_id: str) -> dict[str, Any] | None:
+        """A suggested answer to the customer's last messages. Nothing is sent."""
+        conv, history = self.store.get_conversation(conv_id), self.store.get_messages(conv_id)
+        last = next((i for i in reversed(range(len(history))) if history[i]["role"] == "user"), None)
+        if last is None:
+            return None
+        # The question is often spread over a few messages, and the last one may only say "agent please".
+        since = next((i for i in reversed(range(last)) if history[i]["role"] == "agent"), -1)
+        asked = [m["content"] for m in history[since + 1:last + 1] if m["role"] == "user"]
+        text = " ".join(asked[-3:])
+        nlu = analyze(text, self.classifier, self.action_detector)
+        request = self._request(text, history[:last], nlu, self.actions.verified_email(conv))
+        result, _ = self._generate(request)
+        titles = {r.chunk.id: r.chunk.title for r in request.context}
+        return {"content": result.answer, "confidence": result.confidence,
+                "sources": [titles[s] for s in result.sources if s in titles]}
+
+    def _escalate_manually(self, conv_id: str, reason: str, priority: str):
         conv = self.store.get_conversation(conv_id)
         if conv is None:
             return None
@@ -256,7 +292,7 @@ class SupportEngine:
             return existing
         history = self.store.get_messages(conv_id)
         result = GenerationResult(answer="", intent=conv["intent"] or "human_handoff", confidence=1.0)
-        ticket = self._escalate(conv_id, history, "", result, EscalationDecision(True, reason))
+        ticket = self._escalate(conv_id, history, "", result, EscalationDecision(True, reason, priority))
         self.store.add_message(
             conv_id,
             "system",
@@ -276,6 +312,28 @@ class SupportEngine:
         }
 
     # Internals --------------------------------------------------------------
+
+    def _request(self, text: str, history: list[dict[str, Any]], nlu: NLUResult,
+                 email: str | None) -> GenerationRequest:
+        return GenerationRequest(
+            company=self.settings.company_name,
+            message=text,
+            history=[
+                {"role": m["role"] if m["role"] == "user" else "assistant", "content": m["content"]}
+                for m in history
+                if m["role"] in ("user", "assistant", "agent")
+            ],
+            context=self._retrieve(text, history, INTENT_SOURCES.get(nlu.intent, ())),
+            nlu=nlu,
+            orders=self._orders_for(nlu, email),
+        )
+
+    def _orders_for(self, nlu: NLUResult, email: str | None) -> dict[str, dict[str, Any]]:
+        found = {oid: o for oid in nlu.order_ids if (o := self.orders.get(oid))}
+        if not found and email and nlu.intent == "order_status":
+            mine = self.orders.for_email(email)
+            found = {o["id"]: o for o in [o for o in mine if o["status"] != "Cancelled"][:2]}
+        return {oid: for_chat(o, o["email"] == email) for oid, o in found.items()}
 
     def _retrieve(self, text: str, history: list[dict[str, Any]], boost: tuple[str, ...]):
         query = text
@@ -307,13 +365,15 @@ class SupportEngine:
         )
         if text and text != first_question:
             summary += f" Latest: \"{text[:160]}\""
-        return self.store.create_ticket(
+        ticket = self.store.create_ticket(
             conv_id,
             reason=decision.reason or "Escalated",
             summary=summary,
             priority=decision.priority,
             category=result.intent,
         )
+        self.router.assign(ticket["id"])
+        return self.store.get_ticket(ticket["id"])  # type: ignore[return-value]
 
     @staticmethod
     def _handoff_message(answer, result, decision, ticket_id, provider_name) -> str:

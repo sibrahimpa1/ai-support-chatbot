@@ -43,6 +43,10 @@ class Customer:
         self.id, self.token = body["conversation_id"], body["token"] or self.token
         return body
 
+    def ticket(self):
+        """The staff's view of this chat's newest ticket (the client must be signed in)."""
+        return self.client.get(f"/api/conversations/{self.id}").json()["tickets"][0]
+
     def post(self, path, json=None):
         return self.client.post(f"/api/conversations/{self.id}/{path}", json=json, headers=self.headers)
 

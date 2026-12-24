@@ -1,43 +1,72 @@
-export type Role = "user" | "assistant" | "agent" | "system";
+export type Role = "user" | "assistant" | "agent" | "system" | "note";
+export type Priority = "low" | "normal" | "high" | "urgent";
+export type ActionKind = "cancel_order" | "change_address" | "refund";
+export type RefundReason = "damaged" | "missing" | "duplicate_charge" | "goodwill";
+
+export interface Offer {
+  kind: ActionKind | "track" | "verify";
+  reason: RefundReason | null;
+}
 
 export interface Message {
   id: number;
-  conversation_id: string;
   role: Role;
   content: string;
-  intent: string | null;
-  confidence: number | null;
-  response_ms: number | null;
+  intent?: string | null;
+  confidence?: number | null;
   sources: string[];
   created_at: string;
+  author: string | null;
+  meta: { offer?: Offer; action_id?: string; incident_id?: number } | null;
+}
+
+export interface Sla {
+  phase: "first_reply" | "next_reply" | "resolve" | "done";
+  due_at: string;
+  minutes_left: number | null;
+  breached: boolean;
+  paused: boolean;
+}
+
+export interface Viewer {
+  ticket_id: number;
+  staff_id: number;
+  name: string;
+  typing: boolean;
 }
 
 export interface Ticket {
   id: number;
   conversation_id: string;
   status: "open" | "in_progress" | "resolved";
-  priority: "low" | "normal" | "high" | "urgent";
+  priority: Priority;
   category: string | null;
   reason: string;
-  summary: string;
   assignee: string | null;
+  assignee_id: number | null;
   created_at: string;
-  first_agent_reply_at: string | null;
   resolved_at: string | null;
   customer_name: string;
   customer_email: string | null;
+  last_message_id: number;
+  last_customer_message: string | null;
+  version: number;
+  routing: { by: string; considered: { staff_id: number; name: string; fits: boolean; why: string }[] } | null;
+  sla: Sla;
+  viewers: Viewer[];
 }
+
+export type ConversationStatus = "bot_active" | "resolved" | "escalated" | "closed";
 
 export interface Conversation {
   id: string;
   customer_name: string;
   customer_email: string | null;
-  status: "bot_active" | "resolved" | "escalated" | "closed";
+  status: ConversationStatus;
   intent: string | null;
   csat: number | null;
   created_at: string;
   updated_at: string;
-  message_count?: number;
   last_message?: string;
   ticket_id?: number | null;
 }
@@ -47,63 +76,148 @@ export interface ConversationDetail extends Conversation {
   tickets: Ticket[];
 }
 
-export interface ChatResponse {
-  conversation_id: string;
-  user_message: Message;
-  reply: Message | null;
-  escalated: boolean;
-  ticket: Ticket | null;
-  token: string | null;
-  provider: string;
-  debug: {
-    nlu_intent: string;
-    nlu_confidence: number;
-    sentiment: number;
-    escalation_reason: string | null;
-    retrieved: { id: string; title: string; score: number }[];
-  } | null;
+export interface Address {
+  line1: string;
+  city: string;
+  region: string;
+  postcode: string;
 }
 
-export interface Metrics {
-  period_days: number;
-  total_conversations: number;
-  automated_conversations: number;
-  escalated_conversations: number;
-  automation_rate: number;
-  escalation_rate: number;
-  avg_bot_response_ms: number;
-  bot_messages: number;
-  open_tickets: number;
-  avg_agent_first_reply_min: number | null;
-  avg_ticket_resolution_min: number | null;
-  csat: number | null;
-  csat_responses: number;
-  daily: { date: string; automated: number; escalated: number }[];
-  intents: { intent: string; count: number }[];
-  escalation_reasons: { reason: string; count: number }[];
+export interface OrderOption {
+  kind: ActionKind;
+  reason: RefundReason | null;
+  allowed: boolean;
+  why_not: string | null;
+}
+
+export interface Order {
+  id: string;
+  customer: string;
+  status: string;
+  eta: string | null;
+  carrier: string | null;
+  tracking: string | null;
+  items: { name: string; price: number }[];
+  address: Address;
+  address_line: string;
+  total: number;
+  paid: number;
+  payments: number[];
+  refunded: number;
+  placed_at: string;
+  mine?: boolean;
+  options: OrderOption[];
+}
+
+export interface Rule {
+  label: string;
+  ok: boolean;
+  detail: string;
+  blocks: boolean;
+}
+
+export interface Decision {
+  outcome: "auto" | "approval" | "denied";
+  amount: number;
+  approver: "agent" | "lead" | null;
+  rules: Rule[];
+}
+
+export interface OrderAction {
+  id: string;
+  order_id: string;
+  kind: ActionKind;
+  title: string;
+  amount: number;
+  state: "quoted" | "pending" | "executed" | "declined" | "reversed";
+  params: { reason?: RefundReason; items?: number[] };
+  address_line?: string;
+  needs_approval: boolean;
+  note: string | null;
+  created_at: string;
+  decision?: Decision;
+  requested_by?: string;
+  requested_by_id?: number | null;
+  decided_by?: string | null;
+  reversible?: boolean;
+}
+
+export interface ActionRequest {
+  order_id: string;
+  kind: ActionKind;
+  reason?: RefundReason;
+  items?: number[];
+  address?: Address;
+  amount?: number;
+}
+
+export interface TicketContext {
+  verified: boolean;
+  orders: Order[];
+  actions: OrderAction[];
+  earlier: Pick<Conversation, "id" | "intent" | "status" | "created_at">[];
+}
+
+export interface Person {
+  id: number;
+  name: string;
+  email: string;
+  role: "agent" | "lead";
+  skills: string[];
+  capacity: number;
+  status: "available" | "away";
+  load: number;
+}
+
+export interface Summary {
+  chats: number;
+  solved_by_bot: number | null;
+  first_reply: number | null;
+  on_time: number | null;
+  helpful: number | null;
+  ratings: number;
+}
+
+export interface Report {
+  days: number;
+  now: Summary;
+  before: Summary;
+  daily: { date: string; bot: number; team: number }[];
+  topics: (Summary & { topic: string })[];
+  team: { name: string; tickets: number; first_reply: number; on_time: number | null }[];
+  refunds: { n: number; total: number; automatic: number };
 }
 
 export interface ModelQuality {
   n_cases: number;
-  n_with_article: number;
   intents: Record<string, { accuracy: number; macro_f1: number }>;
   retrieval: Record<string, { recall_at_1: number; recall_at_3: number; mrr: number }>;
   escalation: Record<
     string,
-    {
-      escalation_precision: number;
-      escalation_recall: number;
-      escalation_f1: number;
-      self_service_rate: number;
-      answered_from_right_article: number;
-      median_latency_ms: number;
-    }
+    { escalation_precision: number; escalation_recall: number; escalation_f1: number; self_service_rate: number }
   >;
   intent_errors: [string, string, string][];
 }
 
+export interface Limits {
+  auto_refund: number;
+  auto_refund_30d: number;
+  agent_refund: number;
+  change_window_minutes: number;
+  claim_days: number;
+  claim_days_rewards: number;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  subject: string;
+  detail: string;
+}
+
 export interface Health {
-  status: string;
   company: string;
   provider: string;
   model: string | null;
@@ -120,6 +234,18 @@ export interface KbArticle {
   score?: number;
 }
 
+export interface Session {
+  staff: Omit<Person, "load"> | null;
+  demo: boolean;
+  demo_staff: { id: number; name: string; role: "agent" | "lead" }[];
+}
+
+/** The widget's proof that a conversation belongs to this browser. */
+export interface Chat {
+  id: string;
+  token: string;
+}
+
 // Same-origin by default (Vite proxy in dev, FastAPI serves the build in prod).
 const BASE = import.meta.env.VITE_API_URL ?? "";
 
@@ -129,84 +255,105 @@ export class ApiError extends Error {
   }
 }
 
-export interface Session {
-  staff: { id: number; name: string; role: string } | null;
-  demo: boolean;
-  demo_staff: { id: number; name: string; role: string }[];
-}
-
-/** The widget's proof that a conversation belongs to this browser. */
-export interface Chat {
-  id: string;
-  token: string;
-}
-const asCustomer = (c: Chat) => ({ "X-Conversation-Token": c.token });
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, method = "GET", body?: unknown, chat?: Chat | null): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(chat ? { "X-Conversation-Token": chat.token } : {}),
+    },
+    // Leaving a ticket is reported even while the page is closing.
+    keepalive: method === "DELETE",
+  }).catch(() => {
+    throw new ApiError(0, "The support server is not responding");
   });
-  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => null))?.detail ?? res.statusText);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new ApiError(res.status, typeof detail === "string" ? detail : "Check the form and try again");
+  }
   return res.json() as Promise<T>;
 }
 
-const post = <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
-  request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined, headers });
+const get = <T>(path: string) => request<T>(path);
+const post = <T>(path: string, body: unknown = {}) => request<T>(path, "POST", body);
+const own = (c: Chat, path: string) => `/api/conversations/${c.id}/${path}`;
 
-export const api = {
-  health: () => request<Health>("/api/health"),
-  session: () => request<Session>("/api/auth/me"),
-  signIn: (email: string, password: string) => post<Session["staff"]>("/api/auth/sign-in", { email, password }),
-  signOut: () => post<{ ok: boolean }>("/api/auth/sign-out"),
-  demoSignIn: (staff_id: number) => post<Session["staff"]>("/api/auth/demo", { staff_id }),
-  chat: (message: string, chat: Chat | null, client_id: string) =>
-    post<ChatResponse>(
-      "/api/chat",
-      { message, conversation_id: chat?.id, customer_name: "Website visitor", client_id },
-      chat ? asCustomer(chat) : undefined,
-    ),
-  messages: (c: Chat, after = 0) =>
-    request<{ status: Conversation["status"]; messages: Message[] }>(
-      `/api/conversations/${c.id}/messages?after=${after}`,
-      { headers: asCustomer(c) },
-    ),
-  escalate: (c: Chat) => post<Ticket>(`/api/conversations/${c.id}/escalate`, undefined, asCustomer(c)),
-  feedback: (c: Chat, helpful: boolean) =>
-    post<{ ok: boolean }>(`/api/conversations/${c.id}/feedback`, { helpful }, asCustomer(c)),
-  conversations: (status?: string) =>
-    request<Conversation[]>(`/api/conversations?limit=200${status ? `&status=${status}` : ""}`),
-  conversation: (id: string) => request<ConversationDetail>(`/api/conversations/${id}`),
-  tickets: () => request<Ticket[]>("/api/tickets"),
-  updateTicket: (id: number, body: Partial<Pick<Ticket, "status" | "priority" | "assignee">>) =>
-    request<Ticket>(`/api/tickets/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  reply: (id: number, content: string) => post<Message>(`/api/tickets/${id}/reply`, { content }),
-  metrics: (days = 14) => request<Metrics>(`/api/metrics?days=${days}`),
-  modelQuality: () => request<ModelQuality>("/api/model-quality"),
-  knowledgeBase: (q?: string) =>
-    request<KbArticle[]>(`/api/knowledge-base${q ? `?q=${encodeURIComponent(q)}` : ""}`),
-};
+/** crypto.randomUUID only exists on https and localhost; this works everywhere. */
+export const uid = () =>
+  Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, "0")).join("");
 
-export const INTENT_LABELS: Record<string, string> = {
-  greeting: "Greeting",
-  order_status: "Order status",
-  order_change: "Order change",
-  shipping: "Shipping",
-  returns_refunds: "Returns & refunds",
-  billing: "Billing",
-  account: "Account",
-  product_info: "Product info",
-  store_info: "Store info",
-  human_handoff: "Human handoff",
-  complaint: "Complaint",
-  thanks: "Thanks",
-  other: "Other",
-};
-
-export function timeAgo(iso: string): string {
-  const seconds = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
+export interface ChatReply {
+  conversation_id: string;
+  token: string | null;
+  escalated: boolean;
+  ticket_id: number | null;
+  user_message: Message;
+  reply: Message | null;
 }
+
+/** Calls made by the customer's widget. */
+export const chatApi = {
+  send: (message: string, chat: Chat | null, client_id: string) =>
+    request<ChatReply>("/api/chat", "POST", { message, conversation_id: chat?.id, customer_name: "Website visitor", client_id }, chat),
+  messages: (c: Chat, after = 0) =>
+    request<{ status: ConversationStatus; ticket_id: number | null; agent: string | null; verified: boolean; messages: Message[] }>(
+      own(c, `messages?after=${after}`), "GET", undefined, c,
+    ),
+  escalate: (c: Chat) => request<{ ticket_id: number }>(own(c, "escalate"), "POST", {}, c),
+  feedback: (c: Chat, helpful: boolean) => request<{ ok: boolean }>(own(c, "feedback"), "POST", { helpful }, c),
+  verify: (c: Chat, order_id: string, email: string) =>
+    request<{ verification_id: string; sent_to: string; expires_minutes: number; demo_code?: string | null }>(
+      own(c, "verify"), "POST", { order_id, email }, c,
+    ),
+  verifyConfirm: (c: Chat, verification_id: string, code: string) =>
+    request<{ verified: boolean }>(own(c, "verify/confirm"), "POST", { verification_id, code }, c),
+  orders: (c: Chat) => request<Order[]>(own(c, "orders"), "GET", undefined, c),
+  quote: (c: Chat, body: ActionRequest) => request<OrderAction>(own(c, "actions"), "POST", body, c),
+  confirm: (c: Chat, id: string) => request<OrderAction>(own(c, `actions/${id}/confirm`), "POST", {}, c),
+};
+
+/** Calls made by signed-in staff. */
+export const api = {
+  health: () => get<Health>("/api/health"),
+  session: () => get<Session>("/api/auth/me"),
+  signIn: (email: string, password: string) => post("/api/auth/sign-in", { email, password }),
+  signOut: () => post("/api/auth/sign-out"),
+  demoSignIn: (staff_id: number) => post("/api/auth/demo", { staff_id }),
+
+  tickets: (status = "") => get<Ticket[]>(`/api/tickets${status && `?status=${status}`}`),
+  conversations: (q = "", status = "") =>
+    get<Conversation[]>(`/api/conversations?${new URLSearchParams({ limit: "100", ...(q && { q }), ...(status && { status }) })}`),
+  conversation: (id: string) => get<ConversationDetail>(`/api/conversations/${id}`),
+  takeOver: (conversationId: string) => post<Ticket>(`/api/conversations/${conversationId}/take-over`),
+  updateTicket: (id: number, body: { status?: Ticket["status"]; priority?: Priority; version?: number }) =>
+    request<Ticket>(`/api/tickets/${id}`, "PATCH", body),
+  bulk: (body: { ids: number[]; status?: "resolved"; priority?: Priority; staff_id?: number }) =>
+    post<{ changed: number }>("/api/tickets/bulk", body),
+  assign: (id: number, staff_id: number | null, version?: number) =>
+    post<Ticket>(`/api/tickets/${id}/assign`, { staff_id, version }),
+  reply: (id: number, content: string, last_message_id: number | undefined, client_id: string) =>
+    post<Message>(`/api/tickets/${id}/reply`, { content, last_message_id, client_id }),
+  note: (id: number, content: string) => post<Message>(`/api/tickets/${id}/notes`, { content }),
+  draft: (id: number) =>
+    post<{ content: string; confidence: number; sources: string[] }>(`/api/tickets/${id}/draft`),
+  presence: (id: number, typing: boolean) => post<Viewer[]>(`/api/tickets/${id}/presence`, { typing }),
+  leave: (id: number) => request(`/api/tickets/${id}/presence`, "DELETE"),
+  context: (id: number) => get<TicketContext>(`/api/tickets/${id}/context`),
+  askToVerify: (id: number) => post(`/api/tickets/${id}/request-verification`),
+  preview: (id: number, body: ActionRequest) => post<Decision>(`/api/tickets/${id}/actions?dry_run=true`, body),
+  act: (id: number, body: ActionRequest) => post<OrderAction>(`/api/tickets/${id}/actions`, body),
+  decide: (id: string, approve: boolean, note = "") => post<OrderAction>(`/api/actions/${id}/decision`, { approve, note }),
+  reverse: (id: string) => post<OrderAction>(`/api/actions/${id}/reverse`),
+
+  team: () => get<Person[]>("/api/team"),
+  setAvailability: (status: Person["status"]) => post<{ returned: number }>("/api/me/availability", { status }),
+  updatePerson: (id: number, body: { skills?: string[]; capacity?: number }) => request(`/api/team/${id}`, "PATCH", body),
+  limits: () => get<Limits>("/api/settings/limits"),
+  setLimits: (body: Limits) => request<Limits>("/api/settings/limits", "PUT", body),
+  audit: (before?: number) => get<AuditEntry[]>(`/api/audit${before ? `?before=${before}` : ""}`),
+
+  report: (days: number) => get<Report>(`/api/report?days=${days}`),
+  modelQuality: () => get<ModelQuality>("/api/model-quality"),
+  knowledgeBase: (q?: string) => get<KbArticle[]>(`/api/knowledge-base${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+};
